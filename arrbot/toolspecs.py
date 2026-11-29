@@ -243,7 +243,8 @@ def build_specs(has_radarr: bool, has_sonarr: bool, has_tmdb: bool = False) -> l
             "film_series",
             "Eine ganze Filmreihe (Harry Potter, Herr der Ringe, Fast & Furious, James Bond …): \"habe ich alle X "
             "Filme?\" zeigt, welche Teile da sind und welche fehlen (mit Buttons). \"Lade alle X Filme\" / \"lade "
-            "die X Filme herunter\": download=true, dann holt der Bot alle fehlenden. name: nur der Reihenname.",
+            "die X Filme herunter\" oder danach \"such die nochmal\": download=true, dann holt der Bot alle fehlenden "
+            "und startet die Suche für die, die Radarr schon ohne Datei hat. name: nur der Reihenname.",
             obj({"name": {"type": "string"}, "download": {"type": "boolean"}}, ["name"]),
         ))
         specs.append(ToolSpec(

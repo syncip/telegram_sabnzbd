@@ -521,13 +521,17 @@ def test_film_series_check_and_download(tmp_path):
     assert "film_series" in {s.name for s in tools.specs}
     asyncio.run(tools.run(ToolCall("1", "film_series", {"name": "alle Harry Potter Filme"}), 5))
     assert ("/search/collection", {"api_key": "abc", "query": "Harry Potter", "language": "de-DE"}) in seen
-    offer = tools.take_outbox(5)[0]
-    assert offer.bulk and [c.title for c in offer.cands] == ["Harry Potter und die Kammer des Schreckens"]
-    assert offer.text.startswith("🎬 Harry Potter Filmreihe: 1 von 3 Filmen auf dem Server.\n"
-                                 "✅ Harry Potter und der Stein der Weisen (2001)\n"
-                                 "❌ Harry Potter und die Kammer des Schreckens (2002) – fehlt\n"
-                                 "🔎 Harry Potter und der Feuerkelch (2005) – in Radarr, noch keine Datei\n"
-                                 "🗓 Harry Potter 9 – noch nicht erschienen")
+    flow = tools.take_outbox(5)[0]
+    assert flow.step.text.startswith("🎬 Harry Potter Filmreihe: 1 von 3 Filmen auf dem Server.\n"
+                                     "✅ Harry Potter und der Stein der Weisen (2001)\n"
+                                     "❌ Harry Potter und die Kammer des Schreckens (2002) – fehlt\n"
+                                     "🔎 Harry Potter und der Feuerkelch (2005) – in Radarr, noch keine Datei\n"
+                                     "🗓 Harry Potter 9 – noch nicht erschienen")
+    assert [v for _, v in flow.step.buttons] == ["m0", "search", "all", "no"]
+    flow = asyncio.run(tools.choose(flow.id, "search"))
+    assert flow.step.done and "🔎 Harry Potter und der Feuerkelch (2005) – Suche gestartet" in flow.step.text
+    assert any(c["name"] == "MoviesSearch" and c.get("movieIds") == [2] for c in fr.commands)
     res = asyncio.run(tools.run(ToolCall("2", "film_series", {"name": "Harry Potter", "download": True}), 5))
     assert "✅ Harry Potter und die Kammer des Schreckens (2002) – hinzugefügt" in res.final
+    assert "🔎 Harry Potter und der Feuerkelch (2005) – Suche gestartet" in res.final
     assert any(m.get("tmdbId") == 672 for m in fr.movies.values())

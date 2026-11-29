@@ -14,8 +14,8 @@ import uuid
 from . import plex, profiles, recommend, sitewatch, together, urlinfo, wishlist
 from .arr import ArrError
 from .tmdb import TmdbError
-from .tooltypes import (Candidate, Final, Flow, Held, MAX_SUGGESTIONS, MAX_TOP, MONTHS, NO_TMDB, Offer, View,
-                        asked_count, too_many)
+from .tooltypes import (Candidate, Final, Flow, Held, MAX_SUGGESTIONS, MAX_TOP, MONTHS, NO_TMDB, Offer, Step,
+                        View, asked_count, too_many)
 
 log = logging.getLogger(__name__)
 
@@ -645,12 +645,13 @@ class DiscoverTools:
         return Final("\n".join(lines))
 
     async def _t_film_series(self, chat_id: int, name: str, download: bool = False) -> Final:
-        """All films of a series (TMDB collection): which are on the server, add the missing ones."""
+        """All films of a series (TMDB collection): which are on the server; add the missing ones and search the
+        ones Radarr has without a file (buttons, or right away with download=true)."""
         if not self.tmdb:
             return Final(NO_TMDB)
         radarr = self._need(self.radarr, "Radarr")
-        query = re.sub(r"\b(alle|die|der|filme?|filmreihe|reihe|saga|teile?|collection|sammlung)\b", " ", name,
-                       flags=re.I)
+        query = re.sub(r"\b(alle|die|der|filme?|filmteile?|filmreihe|reihe|saga|teile?|collection|sammlung)\b", " ",
+                       name, flags=re.I)
         query = " ".join(query.split()) or name
         coll = await self.tmdb.collection(query)
         if not coll or not coll["parts"]:
@@ -658,7 +659,10 @@ class DiscoverTools:
                          "dann suche ich den.")
         lib = {m.get("tmdbId"): m for m in await radarr.library()}
         today = date.today().isoformat()
-        lines, missing, have, out = [], [], 0, 0
+        lines: list[str] = []
+        missing: list[list] = []  # [tmdb id, title, year]
+        waiting: list[list] = []  # [radarr id, label]: in Radarr, no file
+        have = upcoming = 0
         for p in coll["parts"]:
             year = p["date"][:4]
             label = p["title"] + (f" ({year})" if year else "")
@@ -667,37 +671,78 @@ class DiscoverTools:
                 have += 1
                 lines.append(f"✅ {label}")
             elif m:
+                waiting.append([m["id"], label])
                 lines.append(f"🔎 {label} – in Radarr, noch keine Datei")
             elif not p["date"] or p["date"] > today:
+                upcoming += 1
                 lines.append(f"🗓 {label} – noch nicht erschienen")
             else:
-                out += 1
+                missing.append([p["id"], p["title"], int(year) if year.isdigit() else None])
                 lines.append(f"❌ {label} – fehlt")
-                missing.append(Candidate("movie", p["id"], p["title"], int(year) if year.isdigit() else None))
-        released = len(coll["parts"]) - sum(x.startswith("🗓") for x in lines)
+        released = len(coll["parts"]) - upcoming
         head = f"🎬 {coll['name']}: {have} von {released} Filmen auf dem Server."
-        if not missing:
-            tail = "👍 Es fehlt keiner." if have == released else "👍 Es fehlt keiner – Radarr sucht die 🔎 noch."
-            return Final("\n".join([head, *lines, "", tail]))
-        if not download:
-            for c in missing:
-                self._remember(chat_id, c)
-            self._offer(chat_id, missing, "\n".join([head, *lines, "", "Tippe einen Film an, um ihn zu laden."]),
-                        bulk=True)
-            return Final("")
-        done = []
-        for c in missing:
-            label = c.title + (f" ({c.year})" if c.year else "")
+        if not missing and not waiting:
+            return Final("\n".join([head, *lines, "", "👍 Es fehlt keiner."]))
+        data = {"missing": missing, "waiting": waiting}
+        if download:
+            return Final("\n".join([head, *(x for x in lines if x.startswith(("✅", "🗓"))),
+                                    *await self._fs_run(chat_id, data, "all")]))
+        buttons = [(f"⬇️ {t}"[:60], f"m{i}") for i, (_, t, _y) in enumerate(missing)]
+        if len(missing) > 1:
+            buttons.append((f"⬇️ Alle {len(missing)} fehlenden laden", "add"))
+        if waiting:
+            buttons.append((f"🔎 {'Alle ' + str(len(waiting)) if len(waiting) > 1 else 'Den'} nochmal suchen",
+                            "search"))
+        if missing and waiting:
+            buttons.append(("⬇️🔎 Beides", "all"))
+        buttons.append(("👍 Okay", "no"))
+        hint = ("🔎 = Radarr hat den Film, aber noch nichts geladen (nichts Passendes gefunden oder noch auf der "
+                "Suche)." if waiting else "")
+        flow = Flow(uuid.uuid4().hex[:10], chat_id, Candidate("movie", 0, coll["name"], None), stage="fs", data=data)
+        flow.step = Step("\n".join([head, *lines, *(["", hint] if hint else [])]), buttons)
+        self.flows[flow.id] = flow
+        self._outbox.setdefault(chat_id, []).append(flow)
+        return Final("")
+
+    async def _fs_step(self, flow: Flow, value: str) -> Step:
+        self.flows.pop(flow.id, None)
+        if value == "no":
+            return Step("👍", done=True)
+        return Step("\n".join(await self._fs_run(flow.chat_id, flow.data, value)), done=True)
+
+    async def _fs_run(self, chat_id: int, data: dict, value: str) -> list[str]:
+        """add: the missing ones (m<i>: one of them), search: the ones Radarr has without a file, all: both."""
+        out: list[str] = []
+        missing = data["missing"]
+        if value.startswith("m") and value[1:].isdigit() and int(value[1:]) < len(missing):
+            missing = [missing[int(value[1:])]]
+        elif value not in ("add", "all"):
+            missing = []
+        for tmdb_id, title, year in missing:
+            label = title + (f" ({year})" if year else "")
             try:
-                await self._add(Flow(uuid.uuid4().hex[:10], chat_id, c, monitor="all"))
-                done.append(f"✅ {label} – hinzugefügt")
+                await self._add(Flow(uuid.uuid4().hex[:10], chat_id, Candidate("movie", tmdb_id, title, year),
+                                     monitor="all"))
+                out.append(f"✅ {label} – hinzugefügt")
             except Held:
-                done.append(f"⏳ {label} – wartet auf Freigabe")
+                out.append(f"⏳ {label} – wartet auf Freigabe")
             except ArrError as e:
-                done.append(f"❌ {label} – {e}")
-        kept = [x for x in lines if not x.startswith("❌")]
-        return Final("\n".join([head, *kept, *done, "", "Qualität: Standardprofil. Ich melde mich, wenn Downloads "
-                                                            "starten."]))
+                out.append(f"❌ {label} – {e}")
+        if value in ("search", "all") and data["waiting"]:
+            radarr = self._need(self.radarr, "Radarr")
+            ids = [i for i, _ in data["waiting"]]
+            try:
+                for i in ids:
+                    await radarr.set_monitored(i, True)  # unmonitored: Radarr would not take what it finds
+                await radarr.command("MoviesSearch", movieIds=ids)
+                for i, label in data["waiting"]:
+                    self.store.track("radarr", i, label, chat_id)
+                    out.append(f"🔎 {label} – Suche gestartet")
+            except ArrError as e:
+                out.append(f"❌ Suche ging nicht: {e}")
+        if out:
+            out.append("\nIch melde mich, wenn Downloads starten – oder sage, warum nichts geladen wurde.")
+        return out or ["👍"]
 
     async def _library_ids(self, kinds: list[str]) -> dict:
         # tmdb: library + already requested (to skip in suggestions); library: only what Radarr has

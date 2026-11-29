@@ -522,6 +522,9 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         if flow.stage == "book":
             flow.step = await self._book_step(flow, value)
             return flow
+        if flow.stage == "fs":
+            flow.step = await self._fs_step(flow, value)
+            return flow
         if flow.stage == "wa":
             flow.step = await self._wa_step(flow, value)
             return flow

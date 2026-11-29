@@ -82,8 +82,9 @@ Außerdem:
   alles, mit Button „🗑 Alles vergessen“. Entfernt der Admin einen Nutzer, wird sein Profil gelöscht.
   Beim ersten Start übernimmt der Bot die bisherigen Anfragen aus `state.json`.
 - **Filmreihen:** „Habe ich alle Harry Potter Filme?“ zeigt jeden Teil der Reihe (TMDB): ✅ da, 🔎 in
-  Radarr ohne Datei, ❌ fehlt, 🗓 noch nicht erschienen – die fehlenden mit Buttons und „⬇️ Alle hinzufügen“.
-  „Lade alle Harry Potter Filme“ holt alle fehlenden direkt (Standard-Qualität).
+  Radarr ohne Datei, ❌ fehlt, 🗓 noch nicht erschienen. Buttons: jeder fehlende Film, „⬇️ Alle fehlenden
+  laden“, „🔎 Alle nochmal suchen“ (für die 🔎). „Lade alle Harry Potter Filme“ oder danach „such die nochmal“
+  holt die fehlenden und sucht die 🔎 direkt (Standard-Qualität).
 - **Top-Listen:** „Welche Filme waren die Top 5 2024?“ zeigt die Liste mit Buttons, „Lade die Top 3
   Filme vom Oktober 2025“ lädt sie direkt (Standard-Qualität). Auch „bestbewertet“ oder „nach
   Einspielergebnis“. Was ihr schon habt, ist mit ✅ markiert und hat keinen Button; „⬇️ Alle

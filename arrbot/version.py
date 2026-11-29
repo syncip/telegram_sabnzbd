@@ -14,9 +14,12 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "1.26.0"
+__version__ = "1.26.1"
 
 CHANGES = {
+    "1.26.1": "🎬 Filmreihen: Teile, die Radarr ohne Datei hat (🔎), lassen sich per Button „🔎 Alle nochmal suchen“ "
+              "neu suchen; „such die nochmal“ und „lade alle X Filme“ starten die Suche auch für sie. Fehlende "
+              "einzeln oder alle per Button. Kein „Es fehlt keiner“ mehr, wenn noch nichts da ist",
     "1.26.0": "🎬 Ganze Filmreihen: „Habe ich alle Harry Potter Filme?“ zeigt jeden Teil – ✅ da, 🔎 in Radarr ohne "
               "Datei, ❌ fehlt (mit Buttons und „Alle hinzufügen“), 🗓 noch nicht erschienen. „Lade alle Harry "
               "Potter Filme“ holt alle fehlenden auf einmal statt nur einen Teil. Quelle: TMDB-Filmreihen",
