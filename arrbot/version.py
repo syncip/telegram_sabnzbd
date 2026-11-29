@@ -14,9 +14,12 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "1.25.2"
+__version__ = "1.26.0"
 
 CHANGES = {
+    "1.26.0": "🎬 Ganze Filmreihen: „Habe ich alle Harry Potter Filme?“ zeigt jeden Teil – ✅ da, 🔎 in Radarr ohne "
+              "Datei, ❌ fehlt (mit Buttons und „Alle hinzufügen“), 🗓 noch nicht erschienen. „Lade alle Harry "
+              "Potter Filme“ holt alle fehlenden auf einmal statt nur einen Teil. Quelle: TMDB-Filmreihen",
     "1.25.2": "Empfehlungen jeder Art (Bücher, Filme, Serien, gemeinsame Tipps, Top-Listen): höchstens 5 auf "
               "einmal – spart Tokens. Willst du mehr („10 weitere“, „Top 20“), sagt der Bot „Sorry, ich kann nur 5 "
               "Empfehlungen auf einmal machen“; „mehr“ bringt die nächsten. Die Einleitung nennt nicht mehr eine "

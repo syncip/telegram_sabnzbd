@@ -218,6 +218,20 @@ class TMDB:
         data = await self._get(path, language=LANG)
         return [_rec(kind, r) for r in data.get("results") or []]
 
+    async def collection(self, name: str) -> dict | None:
+        """A film series ("Harry Potter" -> Harry Potter Filmreihe) with its parts, oldest first."""
+        data = await self._get("/search/collection", query=name, language=LANG)
+        res = data.get("results") or []
+        if not res:
+            return None
+        want = name.lower().strip()
+        best = next((r for r in res if want in (r.get("name") or "").lower()), res[0])
+        full = await self._get(f"/collection/{best['id']}", language=LANG)
+        parts = sorted(full.get("parts") or [], key=lambda p: p.get("release_date") or "9999")
+        return {"name": full.get("name") or best.get("name") or name,
+                "parts": [{"id": p["id"], "title": p.get("title") or p.get("original_title") or "?",
+                           "date": p.get("release_date") or ""} for p in parts if p.get("id")]}
+
     async def companies(self, name: str) -> list[int]:
         """Studio ids for a name ("Marvel" -> Marvel Studios, Marvel Entertainment ...)."""
         data = await self._get("/search/company", query=name)

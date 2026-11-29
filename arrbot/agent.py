@@ -34,6 +34,8 @@ SYSTEM_PROMPT = """Du steuerst Radarr (Filme) und Sonarr (Serien) einer privaten
 - "Such nochmal", "neu suchen", "such die fehlenden Folgen", "warum lädt X nicht" für einen Titel in der Bibliothek: \
 search_existing mit title (seasons nur wenn genannt), ohne vorher zu suchen. Ohne Titel: der Titel von eben.
 - quality_profile nur, wenn der Nutzer eine Qualität nennt (Namen per list_quality_profiles).
+- Ganze Filmreihe ("habe ich alle Harry Potter Filme?", "lade alle X Filme", "die X Filme herunterladen"): \
+film_series (download=true beim Laden) – nicht einen Teil mit add_movie, nicht plex_status.
 - "Was können X und ich zusammen schauen?": suggest_together.
 - "Was soll ich schauen?"/Vorschläge: suggest (Wünsche als Parameter: Jahr, Bewertung, mood "was Lustiges", \
 like "wie X, aber spannender" = like X + mood, max_minutes "kurz/unter 90 Min.", german_only "auf Deutsch"). \

@@ -240,6 +240,13 @@ def build_specs(has_radarr: bool, has_sonarr: bool, has_tmdb: bool = False) -> l
     ]
     if True:  # also without TMDB: the tool then says what is missing instead of the AI guessing
         specs.append(ToolSpec(
+            "film_series",
+            "Eine ganze Filmreihe (Harry Potter, Herr der Ringe, Fast & Furious, James Bond …): \"habe ich alle X "
+            "Filme?\" zeigt, welche Teile da sind und welche fehlen (mit Buttons). \"Lade alle X Filme\" / \"lade "
+            "die X Filme herunter\": download=true, dann holt der Bot alle fehlenden. name: nur der Reihenname.",
+            obj({"name": {"type": "string"}, "download": {"type": "boolean"}}, ["name"]),
+        ))
+        specs.append(ToolSpec(
             "top_titles",
             "Top-Filme/-Serien: eines Jahres/Monats und/oder eines Studios (studio=\"Marvel\", \"Pixar\"). "
             "year nur wenn genannt (ohne = aller Zeiten). download=true nur, wenn der Nutzer sie laden will; "

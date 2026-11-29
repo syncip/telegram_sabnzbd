@@ -495,3 +495,39 @@ def test_suggestions_only_newer_than(tmp_path):
     assert "Blade Runner 2049" not in [c.title for c in offer.cands]
     disc = [q for p, q in calls if p == "/discover/movie"][0]
     assert disc["primary_release_date.gte"] == "2018-01-01" and disc["sort_by"] == "vote_average.desc"
+
+
+
+def test_film_series_check_and_download(tmp_path):
+    fr, fs, radarr, sonarr, store = make(tmp_path)
+    fr.movies[1] = {"id": 1, "tmdbId": 671, "title": "Harry Potter und der Stein der Weisen", "hasFile": True}
+    fr.movies[2] = {"id": 2, "tmdbId": 674, "title": "Harry Potter und der Feuerkelch", "hasFile": False}
+    seen = []
+
+    def handler(req):
+        p, q = req.url.path.removeprefix("/3"), dict(req.url.params)
+        seen.append((p, q))
+        if p == "/search/collection":
+            return httpx.Response(200, json={"results": [{"id": 1241, "name": "Harry Potter Filmreihe"}]})
+        if p == "/collection/1241":
+            return httpx.Response(200, json={"name": "Harry Potter Filmreihe", "parts": [
+                {"id": 674, "title": "Harry Potter und der Feuerkelch", "release_date": "2005-11-16"},
+                {"id": 671, "title": "Harry Potter und der Stein der Weisen", "release_date": "2001-11-16"},
+                {"id": 672, "title": "Harry Potter und die Kammer des Schreckens", "release_date": "2002-11-13"},
+                {"id": 9999, "title": "Harry Potter 9", "release_date": ""}]})
+        return httpx.Response(404)
+
+    tools = ToolRunner(radarr, sonarr, store, "released", tmdb=TMDB("abc", transport=httpx.MockTransport(handler)))
+    assert "film_series" in {s.name for s in tools.specs}
+    asyncio.run(tools.run(ToolCall("1", "film_series", {"name": "alle Harry Potter Filme"}), 5))
+    assert ("/search/collection", {"api_key": "abc", "query": "Harry Potter", "language": "de-DE"}) in seen
+    offer = tools.take_outbox(5)[0]
+    assert offer.bulk and [c.title for c in offer.cands] == ["Harry Potter und die Kammer des Schreckens"]
+    assert offer.text.startswith("🎬 Harry Potter Filmreihe: 1 von 3 Filmen auf dem Server.\n"
+                                 "✅ Harry Potter und der Stein der Weisen (2001)\n"
+                                 "❌ Harry Potter und die Kammer des Schreckens (2002) – fehlt\n"
+                                 "🔎 Harry Potter und der Feuerkelch (2005) – in Radarr, noch keine Datei\n"
+                                 "🗓 Harry Potter 9 – noch nicht erschienen")
+    res = asyncio.run(tools.run(ToolCall("2", "film_series", {"name": "Harry Potter", "download": True}), 5))
+    assert "✅ Harry Potter und die Kammer des Schreckens (2002) – hinzugefügt" in res.final
+    assert any(m.get("tmdbId") == 672 for m in fr.movies.values())

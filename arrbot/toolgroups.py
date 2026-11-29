@@ -16,6 +16,8 @@ CORE = {"search_movies", "search_series", "add_movie", "add_series", "offer_titl
         "download_status", "open_url", "list_quality_profiles", "more_tools"}
 
 GROUPS: dict[str, tuple[set[str], str]] = {
+    "film_series": ({"film_series"}, r"\bfilme\b|filmreihe|\breihe\b|\bteile\b|saga|trilogie|franchise|"
+                                    r"alle .*\bfilm"),
     "discover": ({"suggest", "top_titles", "remember", "my_profile", "wishlist", "suggest_together",
                   "title_feedback"},
                  r"vorschl|lustig|witzig|spannend|gruselig|romantisch|stimmung|laune|unter \d+ min|"

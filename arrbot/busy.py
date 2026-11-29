@@ -28,6 +28,7 @@ TOOL_DE = {
     "suggest": "Ich suche Vorschläge",
     "suggest_together": "Ich suche gemeinsame Vorschläge",
     "top_titles": "Ich hole die Toplisten",
+    "film_series": "Ich schaue mir die Filmreihe an",
     "search_movies": "Ich suche den Film",
     "search_series": "Ich suche die Serie",
     "add_movie": "Ich füge den Film hinzu",

@@ -28,7 +28,7 @@ LABELS = {OK: "geklappt", PROBLEM: "Problem", NOTHING: "nichts gefunden", ERROR:
 TOOL_DE = {
     "search_movies": "Filmsuche", "search_series": "Seriensuche", "add_movie": "Film hinzufügen",
     "add_series": "Serie hinzufügen", "offer_titles": "Auswahl", "search_existing": "neu suchen",
-    "download_status": "Download-Status", "suggest": "Vorschläge", "top_titles": "Top-Listen",
+    "download_status": "Download-Status", "suggest": "Vorschläge", "top_titles": "Top-Listen", "film_series": "Filmreihe",
     "german_info": "Deutsch-Info", "german_fix": "Deutsch prüfen/ersetzen", "clean_episodes": "Folgen löschen",
     "remove_title": "Löschen", "pause_title": "Pausieren", "resume_title": "Fortsetzen", "open_url": "Link",
     "remember": "Vorliebe merken", "my_profile": "Profil", "calendar": "Kalender", "disk_space": "Speicherplatz",
