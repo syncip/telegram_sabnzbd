@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 FORMATS = ["epub", "azw3", "mobi", "kfx", "pdf", "cbz", "cbr", "txt"]  # preferred first
 MAX_MB = 50
 MAX_FILES = 2
-WAIT_DAYS = 7
+WAIT_DAYS = 30
 CONVERT_SECONDS = 300
 # The formats a user can choose (button text)
 OFFER = [("epub", "📱 EPUB – Handy, Tolino, Kobo, Apple Books"), ("pdf", "📄 PDF"),
@@ -324,6 +324,13 @@ class Pending:
     ref: dict = field(default_factory=dict)
     warned: bool = False  # told the user that Chaptarr cannot import it  # book_id 0 = not in Chaptarr yet: title/titleSlug/foreignBookId
 
+    # 🤖 Autopilot: tries so far, next one (iso), releases tried, SABnzbd id of a direct download, stuck ones replaced
+    tries: int = 0
+    next_try: str = ""
+    tried: list = field(default_factory=list)
+    nzo: str = ""
+    drops: int = 0
+
     @property
     def ident(self) -> tuple:
         return (self.book_id or self.ref.get("foreignBookId") or self.title, self.chat_id)
@@ -356,6 +363,10 @@ class PendingBooks:
     def remove(self, p: Pending) -> None:
         with self._lock:
             self.items = [x for x in self.items if x.ident != p.ident]
+            self._save()
+
+    def save(self) -> None:
+        with self._lock:
             self._save()
 
     def warn(self, p: Pending) -> None:

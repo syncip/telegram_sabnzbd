@@ -16,7 +16,12 @@ log = logging.getLogger(__name__)
 
 
 class ArrError(Exception):
-    pass
+    temporary = False  # the service is down or restarting: worth trying again later
+
+
+def _down(e: ArrError) -> ArrError:
+    e.temporary = True
+    return e
 
 
 _WATCHERS: set[asyncio.Task] = set()
@@ -44,7 +49,7 @@ class _ArrBase:
             r = await self._http.request(method, path, **kw)
         except httpx.HTTPError as e:
             debuglog.LOG.add("🌐", f"{self.kind} {method} {path} → nicht erreichbar: {e}")
-            raise ArrError(f"{self.kind} nicht erreichbar: {e}") from e
+            raise _down(ArrError(f"{self.kind} nicht erreichbar: {e}")) from e
         if debuglog.CURRENT.get() is not None:
             took = asyncio.get_running_loop().time() - started
             extra = ""
@@ -64,7 +69,8 @@ class _ArrBase:
                     detail = str(body.get("message") or body)
             except ValueError:
                 pass
-            raise ArrError(f"{self.kind} {method} {path} -> HTTP {r.status_code}: {detail}")
+            err = ArrError(f"{self.kind} {method} {path} -> HTTP {r.status_code}: {detail}")
+            raise _down(err) if r.status_code in (502, 503, 504) else err
         if not r.content:
             return None
         return r.json()

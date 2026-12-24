@@ -143,6 +143,12 @@ class TMDB:
         data = await self._get(f"/tv/{tmdb_id}/external_ids")
         return data.get("tvdb_id")
 
+    async def search(self, kind: str, query: str, year: int | None = None) -> list[int]:
+        """TMDB ids for a (German) title, best match first."""
+        extra = {("year" if kind == "movie" else "first_air_date_year"): year} if year else {}
+        data = await self._get("/search/movie" if kind == "movie" else "/search/tv", language=LANG, query=query, **extra)
+        return [r["id"] for r in data.get("results") or [] if r.get("id")]
+
     # ---- German titles ---------------------------------------------------------
     async def german_title(self, kind: str, tmdb_id: int) -> str | None:
         path = f"/movie/{tmdb_id}" if kind == "movie" else f"/tv/{tmdb_id}"

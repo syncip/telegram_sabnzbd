@@ -40,9 +40,9 @@ def test_no_date_yet_is_kept_then_added_when_a_date_appears(tmp_path):
 
 
 def test_with_date_is_added_at_once(tmp_path):
-    fake, tools = setup(tmp_path, lambda: {"title": "Dune 3", "year": 2026, "inCinemas": "2026-12-17"})
+    fake, tools = setup(tmp_path, lambda: {"title": "Dune 3", "year": 2099, "inCinemas": "2099-12-17"})
     res = asyncio.run(tools.run(ToolCall("1", "wishlist", {"action": "add", "kind": "movie", "id": 1}), 2))
-    assert "hat schon einen Termin (Kino 17.12.2026). Ich habe es angelegt" in res.final
+    assert "hat schon einen Termin (Kino 17.12.2099). Ich habe es angelegt" in res.final
     assert wishlist.release_date("movie", {"inCinemas": "2030-01-01", "digitalRelease": "2029-05-01"}) == (
         date(2029, 5, 1), "digital")
     assert "leer" in wishlist.render([])

@@ -76,6 +76,12 @@ services:
       # SABnzbd -> Config -> General -> API Key
       SABNZBD_API_KEY: ""
 
+      # --- Direktsuche beim Usenet-Indexer (optional, empfohlen), z. B. Treasure Maps ---------
+      # Findet Radarr/Sonarr/Chaptarr nichts, sucht der Bot selbst beim Indexer (Newznab-API) und gibt den
+      # Fund an SABnzbd. Adresse und Key stehen in Sonarr -> Settings -> Indexers. Braucht SABnzbd oben.
+      INDEXER_URL: ""
+      INDEXER_API_KEY: ""
+
       # --- Chaptarr (optional): 📚 E-Books suchen und als Datei in den Chat schicken -----------
       CHAPTARR_URL: ""
       # Chaptarr -> Settings -> General -> API Key
@@ -126,7 +132,13 @@ services:
       TZ: "Europe/Berlin"
 
       # --- Verhalten ----------------------------------------------------------
-      # Nennst du keine Qualität, zeigt der Bot Buttons mit allen Profilen und nimmt nach
+      # Autopilot: Der Bot bleibt selbst an jedem Wunsch dran (andere Qualität, anderer Titel, Direktsuche,
+      # Ersatz bei Fehlern) und fragt nicht nach der Qualität. "0" = wie früher fragen und alles melden
+      AUTOPILOT: "1"
+      # Admin-Meldungen: "ruhig" = nur Entscheidungen sofort, Ungelöstes abends gesammelt | "alles" = alles sofort
+      # (nur der Startwert, danach per Button unter /meldungen umschalten)
+      ADMIN_NOTICES: "ruhig"
+      # Nur ohne Autopilot: Nennst du keine Qualität, zeigt der Bot Buttons mit allen Profilen und nimmt nach
       # so vielen Sekunden ohne Auswahl das Standardprofil. "0" = nie fragen, sofort Standard.
       QUALITY_PROMPT_SECONDS: "60"
       # Wie oft Radarr/Sonarr nach neuen Ereignissen gefragt werden (Sekunden)

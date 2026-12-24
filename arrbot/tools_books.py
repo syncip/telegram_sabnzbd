@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 
-from . import booklists, books, toolgroups
+from . import autopilot, booklists, books, toolgroups
 from .arr import ArrError
 from .sabnzbd import SabError
 from .tooltypes import INTRO_NUM, MAX_SUGGESTIONS, Candidate, Final, Flow, Step, View, asked_count, num_word, too_many
@@ -77,7 +77,11 @@ class BookTools:
         if fmt and self.book_formats is not None:
             self.book_formats.set(chat_id, fmt)  # "als PDF" = from now on PDF
         term = f"{title} {author}".strip() if author else title
-        hits = books.dedupe([h for h in await self.chaptarr.lookup(term) if h.get("title")])[:MAX_HITS]
+        hits: list[dict] = []
+        for q in dict.fromkeys([term, title, title.split(":")[0].split(" - ")[0].strip()]):  # less and less exact
+            hits = books.dedupe([h for h in await self.chaptarr.lookup(q) if h.get("title")])[:MAX_HITS]
+            if hits:
+                break
         if not hits:
             return Final(f"🤷 Zu „{term}“ finde ich kein Buch. Stimmt der Titel? Mit Autor klappt es oft besser.")
         data = {"hits": hits, "hit": 0 if len(hits) == 1 else None, "fmt": fmt or self._book_fmt(chat_id)}
@@ -481,6 +485,7 @@ class BookTools:
         """Downloaded but not imported yet: nudge Chaptarr (it checks only every few minutes by itself), and
         tell the user once if Chaptarr cannot import it (wrong path, wrong format …)."""
         waiting = {p.book_id: p for p in self.books.items if p.book_id}
+        direct = {p.nzo: p for p in self.books.items if p.nzo}  # loaded by the bot: Chaptarr may not know the book
         if not waiting:
             return []
         try:
@@ -490,8 +495,11 @@ class BookTools:
             return []
         out, nudge = [], False
         for q in queue:
-            p = waiting.get(q.get("bookId"))
+            p = waiting.get(q.get("bookId")) or direct.get(q.get("downloadId") or "")
             if p is None:
+                continue
+            if self.autopilot is not None and q.get("downloadId") and autopilot.stuck(q):
+                await self._book_heal(p, q)
                 continue
             state = (q.get("trackedDownloadState") or "").lower()
             if q.get("downloadId") and state in ("", "downloading"):
@@ -510,6 +518,64 @@ class BookTools:
             except ArrError as e:
                 log.info("Chaptarr Import anstoßen: %s", e)
         return out
+
+    async def _book_heal(self, p: Any, q: dict) -> None:
+        """A downloaded book Chaptarr does not import: import it by hand, else another release."""
+        pilot, why = self.autopilot, autopilot.reasons([q])
+        try:
+            what = pilot.stuck_step(q["downloadId"], why)
+            if what == "import":
+                if not q.get("bookId") or not q.get("authorId"):
+                    b = await self.chaptarr.book(p.book_id)
+                    q = dict(q, bookId=p.book_id, authorId=b.get("authorId") or (b.get("author") or {}).get("id"))
+                await pilot.manual_import(self.chaptarr, q["downloadId"], [q])
+            elif what == "drop" and p.drops < autopilot.MAX_DROPS:
+                p.drops += 1
+                await autopilot.drop(self.chaptarr, [q])
+                p.nzo, p.next_try = "", datetime.now().astimezone().isoformat()
+            elif what:
+                pilot.problem(f"book:{p.book_id}", f"Buch „{p.title}“: Chaptarr kann es nicht importieren – "
+                                                   + ("; ".join(why)[:200] or "ohne Grund"))
+        except ArrError as e:
+            log.info("Buch-Import %s: %s", p.title, e)
+        self.books.save()
+
+    async def book_pilot(self) -> None:
+        """🤖 Requested books nobody is loading: choose a release or search the indexer directly."""
+        if self.autopilot is None or self.chaptarr is None or self.books is None:
+            return
+        now = datetime.now().astimezone()
+
+        def due(p: Any) -> bool:
+            at = datetime.fromisoformat(p.next_try) if p.next_try else datetime.fromisoformat(p.at) + timedelta(minutes=3)
+            return bool(p.book_id) and at <= now
+
+        todo = [p for p in self.books.items if due(p)][:2]
+        if not todo:
+            return
+        try:
+            queue = await self.chaptarr.queue()
+        except ArrError as e:
+            log.info("Chaptarr-Warteschlange: %s", e)
+            return
+        loading = {q.get("bookId") for q in queue}
+        ids = {q.get("downloadId") for q in queue}
+        for p in todo:
+            wait = 60
+            if p.book_id not in loading and not (p.nzo and p.nzo in ids):
+                try:
+                    nzo = await self.autopilot.book(self.chaptarr, p)
+                except ArrError as e:
+                    log.info("Buch %s: %s", p.title, e)
+                    nzo = None
+                if nzo is None:
+                    wait = autopilot.RETRY[min(p.tries, len(autopilot.RETRY) - 1)]
+                    p.tries += 1
+                elif nzo:
+                    p.nzo = nzo
+                    self._follow()[0][p.book_id] = nzo  # book_fast sends it when it is done
+            p.next_try = (now + timedelta(minutes=wait)).isoformat()
+        self.books.save()
 
     async def book_fast(self) -> list[tuple[int, str, list[tuple[str, str]]]]:
         """Every few seconds, but only while a requested book downloads: as soon as SABnzbd is done, nudge
@@ -583,6 +649,8 @@ class BookTools:
                 send, problems = await books.prepare(files, self.book_paths, p.fmt or self._book_fmt(p.chat_id),
                                                      self._cache_dir())
                 self.books.remove(p)
+                if self.autopilot is not None:
+                    self.autopilot.solved(f"book:{p.book_id}")
                 if send:
                     if self.book_history is not None:
                         self.book_history.mark_sent(p.chat_id, p.book_id, p.title)

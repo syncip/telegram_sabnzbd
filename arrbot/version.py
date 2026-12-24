@@ -14,9 +14,15 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "1.26.1"
+__version__ = "2.0.0"
 
 CHANGES = {
+    "2.0.0": "🤖 Autopilot: Der Bot bleibt selbst an jedem Wunsch dran. Findet Radarr/Sonarr/Chaptarr nichts, nimmt er "
+             "ein deutsches Release in kleinerer Qualität oder sucht direkt beim Indexer (INDEXER_URL), auch unter "
+             "deutschem und Originaltitel. Fehlgeschlagene Downloads ersetzt er, hängende Importe übernimmt er selbst. "
+             "Gibt es nichts, sagt er es einmal und sucht weiter. Keine Frage mehr nach der Qualität. "
+             "🤫 Ruhe-Modus für Admins: sofort nur Entscheidungen und lange Ausfälle, Ungelöstes abends in einer "
+             "Nachricht (umschalten: /meldungen). Wünsche gehen nicht verloren, wenn Radarr/Sonarr gerade weg sind",
     "1.26.1": "🎬 Filmreihen: Teile, die Radarr ohne Datei hat (🔎), lassen sich per Button „🔎 Alle nochmal suchen“ "
               "neu suchen; „such die nochmal“ und „lade alle X Filme“ starten die Suche auch für sie. Fehlende "
               "einzeln oder alle per Button. Kein „Es fehlt keiner“ mehr, wenn noch nichts da ist",

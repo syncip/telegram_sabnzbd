@@ -33,6 +33,9 @@ grep -nE '(KEY|TOKEN|ID): "[^"]+' docker-compose.yml   # only PUID/PGID may matc
 | Telegram handlers, jobs, buttons | `bot.py` – one `build_app()`; handlers share its locals, so it stays one function |
 | Users, roles, limits (AI + titles), rights | `users.py`; limit advice `limitadvice.py` |
 | Downloads tracking + notices | `tracker.py`, `state.py`, `notify.py`, `downloads.py`, `diagnose.py`, `langpick.py` |
+| 🤖 Autopilot: retries, own release choice, stuck imports, books (`round`, `_step`, `heal`, `book`) | `autopilot.py`; wired in `bot.py` (`---- 🤖 autopilot`) |
+| 🗺 Direct indexer search and release-name matching | `newznab.py` |
+| 🤫 Quiet admin notices (daily overview) | `inbox.py`; `tell_admins(key=…)` in `bot.py`: with key = not urgent |
 | Library / cleanup / duplicates / watched questions | `media.py`, `mediamgr.py`, `cleanup.py`, `dupes.py`, `watchask.py` |
 | German audio | `german.py`, `manage.py`, `listen.py`, `watch.py` |
 | Suggestions & taste | `recommend.py`, `profiles.py`, `together.py`, `wishlist.py`, `tmdb.py` |
@@ -42,7 +45,7 @@ grep -nE '(KEY|TOKEN|ID): "[^"]+' docker-compose.yml   # only PUID/PGID may matc
 
 ## bot.py sections (Grep the marker `# ---- <name>`)
 
-search done (why nothing loaded, language offer) · chat log · mute · conversation (`respond`, `busy_with`,
+search done (why nothing loaded, language offer) · autopilot · chat log · mute · conversation (`respond`, `busy_with`,
 `deliver_outbox`) · button flows (`show_flow`, `on_flow_button`, `on_notice_button`, `on_lang_pick`) · downloads
 overview · statistics and API check · admin overview and user card · approvals · cleanup rules · activity · media
 check · calendar and disk space · Plex · daily / hourly jobs (`*_job`, scheduled at the end of `build_app`) · user

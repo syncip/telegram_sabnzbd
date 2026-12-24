@@ -102,6 +102,10 @@ class Chaptarr(_ArrBase):
                 return int(b["id"])
         return None
 
+    async def grab(self, release: dict) -> None:
+        await self._req("POST", "/release", json={"guid": release["guid"], "indexerId": release["indexerId"]})
+        log.info("Chaptarr: Release geholt: %s", release.get("title"))
+
     async def want(self, book_id: int) -> None:
         """Monitor the book and search it now."""
         await self._req("PUT", "/book/monitor", json={"bookIds": [book_id], "monitored": True})

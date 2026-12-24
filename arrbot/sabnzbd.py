@@ -103,6 +103,30 @@ class SABnzbd:
         return SabQueue(paused=bool(q.get("paused")), speed_kbps=_float(q.get("kbpersec")), slots=slots)
 
 
+    async def _api(self, data: dict) -> dict:
+        try:  # POST: the key stays out of the address
+            r = await self._http.post("/api", data={"output": "json", "apikey": self.api_key, **data})
+            body = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise SabError(f"SABnzbd nicht erreichbar: {type(e).__name__}") from None
+        if r.status_code >= 400 or not isinstance(body, dict) or body.get("error"):
+            raise SabError(f"SABnzbd: {body.get('error') if isinstance(body, dict) else r.status_code}")
+        return body
+
+    async def add_url(self, url: str, name: str, category: str) -> str:
+        """Load an NZB from an indexer. Returns the job id (nzo_id)."""
+        body = await self._api({"mode": "addurl", "name": url, "nzbname": name, "cat": category})
+        ids = body.get("nzo_ids") or []
+        if not body.get("status") or not ids:
+            raise SabError("SABnzbd hat den Download nicht angenommen")
+        return str(ids[0])
+
+    async def history(self) -> dict[str, dict]:
+        """Finished and failed jobs by id: {"status": "Completed" | "Failed" | …}."""
+        body = await self._api({"mode": "history", "limit": 200})
+        return {s.get("nzo_id", ""): s for s in (body.get("history") or {}).get("slots") or []}
+
+
 def size_text(mb: float) -> str:
     return f"{mb / 1024:.1f} GB".replace(".", ",") if mb >= 1024 else f"{mb:.0f} MB"
 

@@ -5,12 +5,35 @@ neuen“), oder schick einen Link (IMDb, TMDB, TVDB, Trakt, Letterboxd, JustWatc
 Deutsch, nennt die deutschen Titel, bietet bei mehreren Treffern und bei der Staffelwahl Buttons an,
 fügt den Titel zu Radarr/Sonarr hinzu und schreibt dir:
 
-- 🎚 Buttons zur Qualität, falls du keine genannt hast (ohne Auswahl nach 60 s das Standardprofil)
 - ⬇️ wenn der Download startet, mit ⏱ **Fertig-Uhrzeit aus SABnzbd** („fertig ca. 21:45 Uhr (noch 23 min)“)
 - ✅ wenn er fertig und importiert ist
-- ❌ wenn er fehlschlägt (mit Grund), ⚠️ wenn der Import hängt
-- 🔍 wenn nach 30 Minuten nichts gefunden wurde, mit Grund: 🇩🇪 „Auf Deutsch erst ab 15.01.2027
-  (digital)“ oder 🗣 „Es gibt 12 Releases, aber keins auf Deutsch“
+- 🔍 einmal, wenn es gerade nichts Passendes gibt. Er sucht dann von selbst weiter
+
+## Autopilot
+
+Der Bot bleibt an jedem Wunsch dran, bis er erfüllt ist (`AUTOPILOT: "0"` = früheres Verhalten):
+
+1. Radarr/Sonarr/Chaptarr suchen wie gewohnt, mit dem Standardprofil. Nach der Qualität fragt der Bot nicht;
+   nenn sie im Satz, wenn du eine bestimmte willst („Dune in 4K“). Nach Staffeln fragt er weiterhin.
+2. Laden sie nichts, nimmt er selbst ein deutsches Release, das nur an der Qualität des Profils scheitert. Nie über der
+   höchsten Auflösung des Profils, nie Kino-Mitschnitte. Verlangt das Profil kein Deutsch, gilt dessen Sprache.
+3. Gibt es auch das nicht, sucht er **direkt beim Indexer** (`INDEXER_URL`, `INDEXER_API_KEY`, z. B. Treasure Maps,
+   jede Newznab-API) per ID sowie deutschem, englischem und Originaltitel. Passt kein Name genau, entscheidet die KI,
+   welches Release gemeint ist. Der Fund geht an SABnzbd in der Kategorie von Radarr/Sonarr/Chaptarr, die ihn importieren.
+4. Fehlgeschlagene Downloads ersetzt er. Hängt ein Import, übernimmt er ihn von Hand; klappt das nicht, löscht er den
+   Download, sperrt das Release und holt ein anderes (höchstens zweimal pro Wunsch).
+5. Sonst neuer Versuch nach 30 Min., 2, 6, 12 Std., dann täglich, solange der Titel beobachtet wird (`TRACK_DAYS`).
+
+Nur in einer anderen Sprache da? Dann fragt er den, der es sich gewünscht hat, ob er es so laden soll. Filme, die
+noch nicht fürs Heimkino erschienen sind, lädt er erst dann. Sind Radarr/Sonarr gerade nicht erreichbar, merkt er sich
+den Wunsch und trägt ihn später ein (bis zu 3 Tage).
+
+## Ruhe-Modus für Admins
+
+Sofort kommt nur: Zugriffsanfragen, Freigaben, gesperrte Nutzer, volles Budget, wenig Speicherplatz und wenn Radarr,
+Sonarr oder SABnzbd etwa 30 Minuten weg sind. Alles andere, was der Bot nicht selbst lösen konnte, steht um 19:30 Uhr in
+**einer** Nachricht. Ist nichts offen, kommt keine. Umschalten und Offenes ansehen: `/meldungen`. Fehlende
+Indexer-Unterkategorien trägt der Autopilot selbst in Radarr/Sonarr ein.
 
 Außerdem:
 
@@ -218,6 +241,7 @@ Außerdem:
   Funktionen, pro Nutzer und die letzten Probleme mit Fehlertext. Bei echten Fehlern (Absturz, KI antwortet
   nicht) bekommst du sofort eine Nachricht. Wird 90 Tage aufbewahrt; Nutzer sehen in /hilfe, dass du das
   siehst.
+- *Die nächsten drei Punkte beschreiben das Verhalten ohne Ruhe-Modus bzw. ohne Autopilot.*
 - **Überwachung (Admin):** Alle `MONITOR_MINUTES` Minuten prüft der Bot Radarr, Sonarr, Chaptarr, SABnzbd,
   TMDB und Plex (ohne KI, kostet nichts). Fällt einer zweimal hintereinander aus, kommt „🚨 Sonarr ist nicht
   erreichbar“, wenn er zurück ist „✅ läuft wieder (war 12 Min. weg)“.
@@ -466,6 +490,7 @@ Telegram ─► bot.py ─► agent.py ─► llm.py (OpenAI / Gemini / Claude)
               │           ├─────► arr.py ─► Radarr / Sonarr
               │           └─────► tmdb.py ─► TMDB
               ├─► downloads.py (Übersicht)  ◄── sabnzbd.py ◄── SABnzbd
+autopilot.py ── alle 30 s: offene Wünsche ──► Radarr / Sonarr / Chaptarr, newznab.py (Indexer) ─► SABnzbd
 tracker.py ── alle 60 s: /history/since + /queue + SABnzbd ──► Nachricht an den Chat
 ```
 

@@ -75,6 +75,10 @@ class Config:
     chaptarr: ArrConfig | None = None  # 📚 books (ebooks) via Chaptarr
     book_paths: str | None = None  # "chaptarr path=bot path;…" where the bot finds the book files
     book_max_mb: int = 50  # Telegram bots may send files up to 50 MB  # model that builds new tools for admins; empty = a stronger one of the same provider
+    autopilot: bool = True  # 🤖 stay on wishes without asking; off = ask and report as before
+    quiet_admin: bool = True  # admin notices once a day, only what the bot cannot solve
+    indexer_url: str | None = None  # 🗺 direct search on a Newznab indexer (Treasure Maps …)
+    indexer_api_key: str | None = None
     extra: dict = field(default_factory=dict)
 
 
@@ -148,7 +152,18 @@ def load_config() -> Config:
     if bool(sab_url) != bool(sab_key):
         raise SystemExit("Für SABnzbd bitte SABNZBD_URL und SABNZBD_API_KEY beide setzen (oder beide leer).")
 
+    autopilot = (_env("AUTOPILOT", "1") or "1").lower() not in ("0", "false", "nein", "aus", "off")
+    ix_url, ix_key = _env("INDEXER_URL"), _env("INDEXER_API_KEY")
+    if bool(ix_url) != bool(ix_key):
+        raise SystemExit("Für die Direktsuche bitte INDEXER_URL und INDEXER_API_KEY beide setzen (oder beide leer).")
+    if ix_url and not ix_url.startswith(("http://", "https://")):
+        ix_url = "https://" + ix_url
+
     return Config(
+        autopilot=autopilot,
+        quiet_admin=(_env("ADMIN_NOTICES", "ruhig") or "ruhig").lower() not in ("alles", "alle", "all", "sofort"),
+        indexer_url=ix_url,
+        indexer_api_key=ix_key,
         telegram_token=_env("TELEGRAM_BOT_TOKEN", required=True),  # type: ignore[arg-type]
         admin_id=admin_id,
         allowed_users=allowed,

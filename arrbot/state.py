@@ -36,6 +36,13 @@ class Tracked:
     # Series: a running "job" (many episodes) is announced once and summed up when done:
     # {"started": iso, "last": iso, "grabbed": [labels], "imported": [labels], "failed": n}
     job: dict = field(default_factory=dict)
+    # 🤖 Autopilot (autopilot.py): tries so far, next one (iso), releases already tried, stuck downloads replaced,
+    # and downloads sent to SABnzbd directly: {"nzo", "title", "at", "ids": [episode ids], "done": iso}
+    tries: int = 0
+    next_try: str = ""
+    tried: list = field(default_factory=list)
+    drops: int = 0
+    direct: list = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -58,6 +65,9 @@ class State:
     muted: dict[str, dict] = field(default_factory=dict)
     # Message kinds a chat switched off: "chat_id" -> {"start": False, ...} (see notify.py)
     notify: dict[str, dict] = field(default_factory=dict)
+    # Wishes that could not be added because Radarr/Sonarr were down: {"cand", "monitor", "seasons", "profile",
+    # "chat_id", "at"} – added as soon as they answer again
+    waiting: list[dict] = field(default_factory=list)
 
 
 class Store:
@@ -82,6 +92,7 @@ class Store:
                 paused=raw.get("paused", {}),
                 muted=raw.get("muted", {}),
                 notify=raw.get("notify", {}),
+                waiting=raw.get("waiting", []),
             )
         except (ValueError, TypeError) as e:
             log.error("state.json unlesbar (%s), starte leer", e)
@@ -97,6 +108,7 @@ class Store:
             "paused": self.state.paused,
             "muted": self.state.muted,
             "notify": self.state.notify,
+            "waiting": self.state.waiting,
         }
         try:
             fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
@@ -125,6 +137,7 @@ class Store:
             t.grabbed = False
             t.no_release_notified = False
             t.added_at = now
+            t.tries, t.next_try, t.drops = 0, "", 0
         else:
             t = Tracked(service, arr_id, title, [chat_id], now, now)
             self.state.tracked[key] = t

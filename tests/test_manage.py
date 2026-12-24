@@ -49,7 +49,7 @@ class SeriesLib:
                     e["episodeFile"] = {"size": 2**30, "languages": [{"name": x} for x in langs]}
                 return e
             return httpx.Response(200, json=[ep(1, "2026-10-01", ["German"]), ep(2, "2026-10-08", ["English"]),
-                                             ep(3, "2026-10-15"), ep(4, "2026-12-20")])
+                                             ep(3, "2026-10-15"), ep(4, "2099-12-20")])
         if p == "/release" and req.method == "GET":
             return httpx.Response(200, json=self.releases)
         if p == "/command/1" and req.method == "GET":

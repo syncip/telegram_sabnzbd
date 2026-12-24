@@ -129,6 +129,7 @@ class Monitor:
     FAILS = 2
 
     def __init__(self) -> None:
+        self.need = self.FAILS  # quiet admin notices: only what is down for about half an hour
         self.fails: dict[str, int] = {}
         self.down: dict[str, tuple[float, str]] = {}  # name -> (since, reason)
 
@@ -145,7 +146,7 @@ class Monitor:
                     out.append(f"✅ {c.name} läuft wieder (war {_duration(now - since)} weg).")
                 continue
             self.fails[c.name] = self.fails.get(c.name, 0) + 1
-            if self.fails[c.name] == self.FAILS and c.name not in self.down:
+            if self.fails[c.name] >= self.need and c.name not in self.down:
                 self.down[c.name] = (now, c.detail)
                 out.append(f"🚨 {c.name} ist nicht erreichbar: {c.detail}")
         return out

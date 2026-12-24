@@ -106,7 +106,7 @@ def test_movie_watch_starts_search_when_german_is_out(tmp_path):
     fake, r = radarr({("GET", "/movie/lookup/tmdb"): {"tmdbId": 603, "title": "The Matrix", "year": 1999, "id": 7},
                       ("GET", "/movie/7"): {"id": 7, "hasFile": False},
                       ("POST", "/command"): {"id": 1}})
-    tools = runner(tmp_path, r=r, t=tmdb(digital="2026-12-20"))
+    tools = runner(tmp_path, r=r, t=tmdb(digital="2099-12-20"))
     res = asyncio.run(tools.run(ToolCall("1", "notify_german", {"kind": "movie", "id": 603}), 5))
     assert res.final.startswith("🔔 Mach ich!") and len(tools.profiles.watches(5)) == 1
 

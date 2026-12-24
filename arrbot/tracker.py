@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta, tzinfo
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from . import notify
@@ -64,7 +64,9 @@ class Tracker:
         sab: SABnzbd | None = None,
         tz: tzinfo | None = None,
         hint: Callable[[Tracked], Awaitable[str | None]] | None = None,
+        pilot: Any = None,
     ):
+        self.pilot = pilot  # 🤖 autopilot.Autopilot: solves failures itself, so they are not reported here
         self.services: dict[str, _ArrBase] = {}
         if radarr:
             self.services["radarr"] = radarr
@@ -93,7 +95,8 @@ class Tracker:
         await self._check_pending()
         await self._check_jobs()
         await self._check_paused()
-        await self._check_no_release()
+        if self.pilot is None:
+            await self._check_no_release()
         await self._check_mutes()
         self._cleanup()
         self.store.save()
@@ -129,7 +132,8 @@ class Tracker:
             for download_id, waited in t.pending_downloads:
                 line = self.sab_line(download_id)
                 if line:
-                    await self._notify(t, f"{t.title}\n{line}", kind="start")
+                    head = "⬇️ Download gestartet: " if self.pilot else ""
+                    await self._notify(t, f"{head}{t.title}\n{line}", kind="start")
                 elif waited + 1 < PENDING_POLLS:
                     still.append([download_id, waited + 1])
             t.pending_downloads = still
@@ -166,8 +170,15 @@ class Tracker:
             if not msg:
                 continue
             t.last_activity = now.isoformat()
+            if self.pilot and event == FAILED:
+                t.grabbed = False
+                self.pilot.soon(t, timedelta(minutes=3))  # Radarr/Sonarr may take another release by themselves
+            if self.pilot and event in IMPORTED:
+                self.pilot.solved(f"wish:{t.key}")
             if name == "sonarr" and self._job_event(t, event, recs, now):
                 continue  # part of a running job: summed up when it is done
+            if self.pilot and event == FAILED:
+                continue  # replaced without bothering anybody
             if event == GRABBED:
                 t.grabbed = True
                 if self.sab:
@@ -180,6 +191,8 @@ class Tracker:
                             t.pending_downloads.append([did, 0])
                     if eta:
                         msg += "\n" + eta[0]
+                    elif self.pilot and self.sab_queue and t.pending_downloads:
+                        continue  # one message, with the finish time (_check_pending)
             elif event in IMPORTED:
                 t.completed = name == "radarr"
                 eps = self._episodes(recs)
@@ -221,7 +234,7 @@ class Tracker:
             return  # queue unknown (Sonarr not reachable): don't guess
         for t in self.store.state.tracked.values():
             job = t.job
-            if not job or t.service != "sonarr" or t.arr_id in queued or now - _parse(job["last"]) < self.JOB_QUIET:
+            if not job or t.service != "sonarr" or t.arr_id in queued or t.direct or now - _parse(job["last"]) < self.JOB_QUIET:
                 continue
             got, want, failed = job.get("imported", []), job.get("grabbed", []), job.get("failed", 0)
             t.job = {}
@@ -233,7 +246,8 @@ class Tracker:
             lines = [f"✅ {t.title}: {len(got)} von {n} Folge{'n' if n != 1 else ''} fertig importiert"
                      + (f" ({_span(got)})" if got else "") + "."]
             if failed:
-                lines.append(f"❌ {failed} Download{'s' if failed != 1 else ''} fehlgeschlagen – Sonarr sucht Ersatz.")
+                lines.append(f"🔁 {failed} Download{'s' if failed != 1 else ''} fehlgeschlagen – ich hole Ersatz." if self.pilot
+                             else f"❌ {failed} Download{'s' if failed != 1 else ''} fehlgeschlagen – Sonarr sucht Ersatz.")
             missing = [x for x in want if x not in got]
             if missing and len(got) + failed < n:
                 lines.append(f"⏳ Nicht angekommen: {_span(missing)}. Details: /downloads")
@@ -268,6 +282,8 @@ class Tracker:
         st = self.store.state
         records = await svc.queue()
         self.in_queue[name] = {q.get("movieId") if name == "radarr" else q.get("seriesId") for q in records}
+        if self.pilot:
+            return  # stuck downloads: autopilot.heal
         for q in records:
             arr_id = q.get("movieId") if name == "radarr" else q.get("seriesId")
             t = st.tracked.get(f"{name}:{arr_id}")

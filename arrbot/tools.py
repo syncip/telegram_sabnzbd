@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
-from datetime import timedelta, tzinfo
+from datetime import datetime, timedelta, tzinfo
 import logging
 import re
 from typing import Any, Awaitable, Callable
@@ -88,6 +88,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         self.running: dict[int, tuple[str, float]] = {}  # chat -> (tool, since)
         self.user_text: dict[int, str] = {}  # chat -> the message being answered (to check the AI's guesses)
         self.trace: dict[int, list[tuple[str, str | None, str]]] = {}
+        self.autopilot: Any = None  # autopilot.Autopilot, set by the bot
 
     # ---- plumbing -------------------------------------------------------
     def shown_text(self, chat_id: int) -> str:
@@ -324,6 +325,13 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         except Held as e:
             return Step(f"⏳ {_what(flow)}: {e}", done=True)
         except ArrError as e:
+            if e.temporary and self.autopilot:
+                self.store.state.waiting.append({
+                    "cand": asdict(c), "monitor": flow.monitor, "seasons": flow.seasons, "profile": flow.profile,
+                    "chat_id": flow.chat_id, "at": utcnow().isoformat()})
+                self.store.save()
+                return Step(f"⏳ {'Radarr' if c.kind == 'movie' else 'Sonarr'} antwortet gerade nicht. {_what(flow)} habe "
+                            "ich mir gemerkt und füge es hinzu, sobald es wieder geht.", done=True)
             return Step(f"❌ {c.label} konnte nicht hinzugefügt werden: {e}", done=True)
         except Exception as e:  # noqa: BLE001
             log.exception("Hinzufügen fehlgeschlagen")
@@ -332,6 +340,34 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         text = f"✅ {_what(flow)} hinzugefügt{prof}. Ich melde mich, wenn der Download startet."
         german = await self._german_line(c.kind, c.ext_id)
         return Step(text + (f"\n{german}" if german else ""), done=True)
+
+    WAIT_ADD = timedelta(days=3)
+
+    async def retry_waiting(self) -> list[tuple[int, str]]:
+        """Wishes made while Radarr/Sonarr were down: add them now. Returns (chat, text)."""
+        out: list[tuple[int, str]] = []
+        for w in list(self.store.state.waiting):
+            c, chat = Candidate(**w["cand"]), w["chat_id"]
+            flow = Flow(uuid.uuid4().hex[:10], chat, c, w.get("monitor"), w.get("seasons"), w.get("profile"))
+            try:
+                svc = self._svc(c.kind)
+                known = await (svc.lookup_tmdb(c.ext_id) if c.kind == "movie" else svc.lookup_tvdb(c.ext_id))
+                if known.get("id"):  # the first try got through after all
+                    text = (await self._search_existing(chat, c.kind, known["id"], flow.seasons)).text
+                else:
+                    await self._add(flow)
+                    text = f"✅ {_what(flow)} ist jetzt hinzugefügt. Ich melde mich, wenn der Download startet."
+            except Held as e:
+                text = f"⏳ {_what(flow)}: {e}"
+            except ArrError as e:
+                if e.temporary and utcnow() - datetime.fromisoformat(w["at"]) < self.WAIT_ADD:
+                    continue
+                text = f"❌ {c.label} konnte nicht hinzugefügt werden: {e}"
+            if w in self.store.state.waiting:
+                self.store.state.waiting.remove(w)
+                self.store.save()
+            out.append((chat, text))
+        return out
 
     # ---- extend a series that is already in Sonarr -----------------------------
     async def _start_extend(self, chat_id: int, cand: Candidate) -> Flow | Step:
@@ -623,9 +659,31 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         return offer, flow
 
     # ---- tools -------------------------------------------------------------
+    async def _lookup(self, kind: str, query: str, year: int | None) -> list[dict]:
+        """Radarr/Sonarr title search; nothing (or not that year): shorter title, then TMDB, which knows German
+        titles and typos better."""
+        svc = self._svc(kind)
+        res = await svc.lookup(query)
+        short = re.split(r"\s*(?::| - | – )\s*", query)[0]
+        if not res and short and short != query:
+            res = await svc.lookup(short)
+        if res and (not year or any(m.get("year") and abs(m["year"] - year) <= 1 for m in res)):
+            return _year_filter(res, year)
+        if self.tmdb and not re.match(r"(imdb|tmdb|tvdb):", query):
+            found = []
+            try:
+                for i in (await self.tmdb.search(kind, query, year))[:3]:
+                    if kind == "movie":
+                        found.append(await svc.lookup_tmdb(i))
+                    elif tvdb := await self.tmdb.tvdb_from_tv(i):
+                        found.append(await svc.lookup_tvdb(int(tvdb)))
+            except (ArrError, TmdbError) as e:
+                log.info("TMDB-Suche nach %s: %s", query, e)
+            return found or res
+        return res
+
     async def _t_search_movies(self, chat_id: int, query: str, year: int | None = None) -> list[dict]:
-        res = await self._need(self.radarr, "Radarr").lookup(query)
-        res = _year_filter(res, year)[:MAX_RESULTS]
+        res = (await self._lookup("movie", query, year))[:MAX_RESULTS]
         de = await self._german_titles("movie", [m.get("tmdbId") for m in res])
         out = []
         for m in res:
@@ -640,8 +698,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         return out
 
     async def _t_search_series(self, chat_id: int, query: str, year: int | None = None) -> list[dict]:
-        res = await self._need(self.sonarr, "Sonarr").lookup(query)
-        res = _year_filter(res, year)[:MAX_RESULTS]
+        res = (await self._lookup("series", query, year))[:MAX_RESULTS]
         de = await self._german_titles("series", [s.get("tmdbId") for s in res])
         out = []
         for s in res:
@@ -818,12 +875,9 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         if kind == "movie":
             radarr: Radarr = self._need(self.radarr, "Radarr")
             movie = await radarr.get(lib_id)
-            await radarr.search(movie["id"])
-            self.store.track("radarr", movie["id"], f"{movie['title']} ({movie.get('year')})", chat_id)
             self.store.record_request(chat_id, "movie", f"{movie['title']} ({movie.get('year')})", movie.get("tmdbId"))
             self._learn(chat_id, "requested", "movie", movie)
-            await self._added(chat_id, f"🔍 {movie['title']} (neue Suche)")
-            return Final(f"🔍 Suche für {movie['title']} gestartet. Ich melde mich, wenn der Download startet.")
+            return await self._search_again(chat_id, "movie", movie["id"], None)  # also monitors it
         sonarr: Sonarr = self._need(self.sonarr, "Sonarr")
         series = await sonarr.get(lib_id)
         self.store.record_request(chat_id, "series", series["title"], series.get("tmdbId"), series.get("tvdbId"))
