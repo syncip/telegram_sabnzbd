@@ -31,7 +31,7 @@ from .tools_german import GermanTools
 from .tools_media import MediaTools
 from .toolspecs import build_admin_specs, build_specs
 from .tooltypes import (Candidate, _compact, DownloadsView, _dump, Final, Flow, Held, MAX_RESULTS,
-    MAX_SEASON_BUTTONS, _movie_cand, mute, Offer, queue_title, release_languages, resume_search, _season_buttons,
+    MAX_SEASON_BUTTONS, _movie_cand, mute, Offer, promise, queue_title, release_languages, resume_search, _season_buttons,
     _season_overview, _seasons_text, _series_cand, Step, View, _what, _year_filter)
 
 log = logging.getLogger(__name__)
@@ -337,7 +337,9 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             log.exception("Hinzufügen fehlgeschlagen")
             return Step(f"❌ {c.label} konnte nicht hinzugefügt werden: {e}", done=True)
         prof = f" in „{flow.profile}“" if flow.profile else ""
-        text = f"✅ {_what(flow)} hinzugefügt{prof}. Ich melde mich, wenn der Download startet."
+        text = f"✅ {_what(flow)} hinzugefügt{prof}. " + (
+            "Neue Folgen lade ich, sobald sie erscheinen." if flow.monitor == "future" and not flow.seasons
+            else promise(self.store, flow.chat_id))
         german = await self._german_line(c.kind, c.ext_id)
         return Step(text + (f"\n{german}" if german else ""), done=True)
 
@@ -356,7 +358,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                     text = (await self._search_existing(chat, c.kind, known["id"], flow.seasons)).text
                 else:
                     await self._add(flow)
-                    text = f"✅ {_what(flow)} ist jetzt hinzugefügt. Ich melde mich, wenn der Download startet."
+                    text = f"✅ {_what(flow)} ist jetzt hinzugefügt. {promise(self.store, chat)}"
             except Held as e:
                 text = f"⏳ {_what(flow)}: {e}"
             except ArrError as e:
@@ -483,7 +485,8 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                 c.ext_id, flow.profile, monitor=flow.monitor or "all", seasons=flow.seasons
             )
             title = c.title or series["title"]
-            self.store.track("sonarr", series["id"], title, flow.chat_id)
+            self.store.track("sonarr", series["id"], title, flow.chat_id, seasons=flow.seasons,
+                             promise=bool(flow.seasons) or flow.monitor != "future")
             self.store.record_request(flow.chat_id, "series", title, series.get("tmdbId"), c.ext_id)
             self._learn(flow.chat_id, "requested", "series", series, title)
         if self.users is not None:
@@ -509,11 +512,11 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                     await radarr.search(p.arr_id)
                 self.store.track("radarr", p.arr_id, p.title, p.user_id)
                 self.store.record_request(p.user_id, "movie", p.title, p.ext_id)
-                note = f"✅ {p.title}: freigegeben, der Download startet."
+                note = f"✅ {p.title}: freigegeben. {promise(self.store, p.user_id)}"
             else:
                 c = Candidate(p.kind, p.ext_id, p.title, None)
                 await self._add(Flow(uuid.uuid4().hex[:10], p.user_id, c, p.monitor, p.seasons, p.profile), approved=True)
-                note = f"✅ {p.title}: freigegeben und hinzugefügt."
+                note = f"✅ {p.title}: freigegeben und hinzugefügt. {promise(self.store, p.user_id)}"
         except ArrError as e:
             return p, f"❌ {p.title}: {e}"
         if self.notify_user:
@@ -625,21 +628,34 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         offer = self.offers.pop(offer_id, None)
         if offer is None:
             return None
-        lines = []
+        lines, added = [], False
         for c in offer.cands:
             name = c.title + (f" ({c.year})" if c.year else "")
             try:
                 await self._add(Flow(uuid.uuid4().hex[:10], offer.chat_id, c, monitor="all"))
+                added = True
                 lines.append(f"✅ {name}")
             except Held:
                 lines.append(f"⏳ {name} – wartet auf Freigabe")
             except ArrError as e:
                 lines.append(f"❌ {name} – {e}")
-        lines.append("\nQualität: Standardprofil. Ich melde mich, wenn Downloads starten.")
+        if added:
+            lines.append("\nQualität: Standardprofil. " + promise(self.store, offer.chat_id, many=True))
         return "\n".join(lines)
 
     async def choose_offer(self, offer_id: str, idx: int) -> tuple[Offer, Flow | Step] | None:
         """A candidate button was pressed: start its flow (or re-search a library title)."""
+        offer = self.offers.get(offer_id)
+        if offer is None:
+            return None
+        # Like a message: a search started here is followed until it is done, so "nothing found" is said right away
+        token = debuglog.LOG.begin(offer.chat_id, f"Button {idx + 1} bei „{offer.text[:60]}“", "🔘")
+        try:
+            return await self._choose_offer(offer_id, idx)
+        finally:
+            debuglog.LOG.end(token)
+
+    async def _choose_offer(self, offer_id: str, idx: int) -> tuple[Offer, Flow | Step] | None:
         offer = self.offers.pop(offer_id, None)
         if offer is None or not 0 <= idx < len(offer.cands):
             return None
@@ -660,30 +676,123 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
 
     # ---- tools -------------------------------------------------------------
     async def _lookup(self, kind: str, query: str, year: int | None) -> list[dict]:
-        """Radarr/Sonarr title search; nothing (or not that year): shorter title, then TMDB, which knows German
-        titles and typos better."""
+        """Radarr/Sonarr title search. Nothing that fits: other spellings, then TMDB, which knows German titles and
+        typos better (with and without the year), at last under the original title."""
         svc = self._svc(kind)
-        res = await svc.lookup(query)
-        short = re.split(r"\s*(?::| - | – )\s*", query)[0]
-        if not res and short and short != query:
-            res = await svc.lookup(short)
-        if res and (not year or any(m.get("year") and abs(m["year"] - year) <= 1 for m in res)):
+        if re.match(r"(imdb|tmdb|tvdb):", query):
+            return await self._ask_arr(svc, query)
+        res: list[dict] = []
+        seen: set = set()
+
+        def add(items: list[dict], first: bool = False) -> None:
+            new = [m for m in items if (k := m.get("tmdbId") if kind == "movie" else m.get("tvdbId")) not in seen
+                   and not seen.add(k)]
+            res[:] = new + res if first else res + new
+
+        def fits() -> bool:
+            return any((not year or (m.get("year") and abs(m["year"] - year) <= 1)) and self._names_fit(query, m)
+                       for m in res)
+
+        down: ArrError | None = None
+        spellings = self._spellings(query)
+
+        async def ask(names: list[str]) -> bool:
+            nonlocal down
+            for q in names:
+                try:
+                    add(await self._ask_arr(svc, q))
+                except ArrError as e:
+                    down = e
+                    return False
+                if fits():
+                    return True
+            return False
+
+        if await ask(spellings[:3]):
             return _year_filter(res, year)
-        if self.tmdb and not re.match(r"(imdb|tmdb|tvdb):", query):
-            found = []
+        if self.tmdb:
             try:
-                for i in (await self.tmdb.search(kind, query, year))[:3]:
-                    if kind == "movie":
-                        found.append(await svc.lookup_tmdb(i))
-                    elif tvdb := await self.tmdb.tvdb_from_tv(i):
-                        found.append(await svc.lookup_tvdb(int(tvdb)))
+                ids = await self.tmdb.search(kind, query, year) or (await self.tmdb.search(kind, query) if year else [])
+                for q in spellings[1:]:
+                    if ids:
+                        break
+                    ids = await self.tmdb.search(kind, q)
+                add(await self._from_tmdb(kind, svc, ids[:3]), first=True)
             except (ArrError, TmdbError) as e:
                 log.info("TMDB-Suche nach %s: %s", query, e)
-            return found or res
-        return res
+        if not res and not down:
+            await ask(spellings[3:])
+        if down and not res:
+            raise down
+        return _year_filter(res, year)
 
-    async def _t_search_movies(self, chat_id: int, query: str, year: int | None = None) -> list[dict]:
+    async def _ask_arr(self, svc: Any, query: str) -> list[dict]:
+        """The title search of Radarr/Sonarr asks a server on the internet that often hiccups: try twice."""
+        try:
+            return await svc.lookup(query)
+        except ArrError as e:
+            if not e.temporary:
+                raise
+            await asyncio.sleep(self.RETRY_AFTER)
+            return await svc.lookup(query)
+
+    RETRY_AFTER = 1.5
+
+    async def _from_tmdb(self, kind: str, svc: Any, ids: list[int]) -> list[dict]:
+        found = []
+        for i in ids:
+            try:
+                if kind == "movie":
+                    found.append(await svc.lookup_tmdb(i))
+                elif tvdb := await self.tmdb.tvdb_from_tv(i):
+                    found.append(await svc.lookup_tvdb(int(tvdb)))
+                else:  # TMDB does not know the TVDB id: by its original title
+                    d = await self.tmdb.names("series", i)
+                    found += [s for s in (await svc.lookup(d["original"]) if d["original"] else [])
+                              if not d["year"] or s.get("year") == d["year"]][:1]
+            except (ArrError, TmdbError) as e:  # one odd id must not hide the others
+                log.info("TMDB %s: %s", i, e)
+        return [f for f in found if f]
+
+    @staticmethod
+    def _spellings(query: str) -> list[str]:
+        """'Die Serie Dark Staffel 2' -> also 'Dark'; without subtitle, with/without '&', umlauts written out."""
+        q = " ".join(query.split())
+        bare = re.sub(r"\b(staffel|season|folge|episode)\s*\d+\b|\bs\d{1,2}(e\d+)?\b|\b(19|20)\d\d\b|[()\"„“]", " ", q, flags=re.I)
+        bare = " ".join(re.sub(r"^\s*(die |der |den )?(serie|film)\b", " ", bare, flags=re.I).split())
+        out = [q, bare, re.split(r"\s*(?::| - | – )\s*", bare)[0]]
+        out += [re.sub(r"\s+(und|and)\s+", " & ", bare), re.sub(r"\s*&\s*", " und ", bare)]
+        out.append(re.sub(r"ae|oe|ue", lambda m: {"ae": "ä", "oe": "ö", "ue": "ü"}[m[0].lower()], bare, flags=re.I))
+        out.append(re.sub(r"[^\w\s]+", " ", bare))
+        return list({" ".join(x.split()).lower(): " ".join(x.split()) for x in reversed(out) if x.strip()}.values())[::-1]
+
+    @classmethod
+    def _names_fit(cls, query: str, item: dict) -> bool:
+        """Is one of the known titles of this hit what was asked for (or does it at least contain it)?"""
+        want = cls._norm(re.sub(r"\b(19|20)\d\d\b", " ", query)) or cls._norm(query)
+        names = [item.get("title"), item.get("originalTitle"), *(a.get("title") for a in item.get("alternateTitles") or [])]
+        have = [cls._norm(n) for n in names if n]
+        return any(want in n or (len(n) > 3 and n in want) for n in have if n)
+
+    async def _nothing(self, kind: str, query: str) -> dict:
+        """No hit at all: tell the AI what was tried, and whether it exists as the other kind."""
+        out: dict = {"treffer": [], "versucht": self._spellings(query)[:5] + (["TMDB"] if self.tmdb else [])}
+        if self.tmdb:
+            other = "series" if kind == "movie" else "movie"
+            try:
+                if ids := await self.tmdb.search(other, query):
+                    n = await self.tmdb.names(other, ids[0])
+                    out["hinweis"] = (f"Als {'Serie' if other == 'series' else 'Film'} gibt es „{n['title']}“"
+                                      f"{' (' + str(n['year']) + ')' if n['year'] else ''}: search_"
+                                      f"{'series' if other == 'series' else 'movies'} nehmen.")
+            except TmdbError as e:
+                log.info("TMDB-Suche nach %s: %s", query, e)
+        return out
+
+    async def _t_search_movies(self, chat_id: int, query: str, year: int | None = None) -> list[dict] | dict:
         res = (await self._lookup("movie", query, year))[:MAX_RESULTS]
+        if not res:
+            return await self._nothing("movie", query)
         de = await self._german_titles("movie", [m.get("tmdbId") for m in res])
         out = []
         for m in res:
@@ -697,8 +806,10 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             }))
         return out
 
-    async def _t_search_series(self, chat_id: int, query: str, year: int | None = None) -> list[dict]:
+    async def _t_search_series(self, chat_id: int, query: str, year: int | None = None) -> list[dict] | dict:
         res = (await self._lookup("series", query, year))[:MAX_RESULTS]
+        if not res:
+            return await self._nothing("series", query)
         de = await self._german_titles("series", [s.get("tmdbId") for s in res])
         out = []
         for s in res:
@@ -852,24 +963,24 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             self.store.track("radarr", movie["id"], name, chat_id)
             await self._added(chat_id, f"🔍 {name} (neue Suche)")
             off = " Er war nicht überwacht – jetzt schon, sonst lädt Radarr nichts." if was_off else ""
-            return Final(f"🔍 Neue Suche für {name} gestartet.{off}{note} Ich melde mich, wenn der Download startet.")
+            return Final(f"🔍 Neue Suche für {name} gestartet.{off}{note} {promise(self.store, chat_id)}")
         sonarr: Sonarr = self._need(self.sonarr, "Sonarr")
         series = await sonarr.get(lib_id)
         missing, was_off = await sonarr.search_missing(series["id"], seasons)
         where = f" in Staffel {', '.join(map(str, seasons))}" if seasons else ""
         if not missing:
             if seasons:
-                self.store.track("sonarr", series["id"], series["title"], chat_id)
+                self.store.track("sonarr", series["id"], series["title"], chat_id, promise=False)
                 return Final(f"👁 {series['title']}{where.replace(' in ', ': ')} wird überwacht. Bisher fehlt keine "
                              "erschienene Folge; neue lädt Sonarr, sobald sie da sind.")
             return Final(f"👍 Bei {series['title']} fehlt keine bereits erschienene Folge – nichts zu suchen.")
-        self.store.track("sonarr", series["id"], series["title"], chat_id)
+        self.store.track("sonarr", series["id"], series["title"], chat_id, seasons=seasons)
         await self._added(chat_id, f"🔍 {series['title']}{where} ({len(missing)} Folgen neu gesucht)")
         eps = manage._eps_text(missing)
         off = " Die Serie war nicht überwacht – jetzt schon, sonst lädt Sonarr nichts." if was_off else ""
         n = len(missing)
         return Final(f"🔍 Neue Suche für {series['title']}: {n} fehlende Folge{'n' if n != 1 else ''}"
-                     f"{f' ({eps})' if eps else ''}.{off} Ich melde mich, wenn Downloads starten.")
+                     f"{f' ({eps})' if eps else ''}.{off} {promise(self.store, chat_id, many=True)}")
 
     async def _search_existing(self, chat_id: int, kind: str, lib_id: int, seasons: list[int] | None) -> Final:
         if kind == "movie":
@@ -996,7 +1107,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         entry = self.store.state.paused.pop(key, None)
         for chat in (entry or {}).get("chat_ids") or [chat_id]:
             self.store.track("radarr" if kind == "movie" else "sonarr", item["id"], title, chat)
-        return f"▶️ Suche nach {title} läuft wieder. Ich melde mich, wenn der Download startet."
+        return f"▶️ Suche nach {title} läuft wieder. {promise(self.store, chat_id)}"
 
     async def _t_pause_title(self, chat_id: int, kind: str, lib_id: int, days: int | None = None) -> Final:
         return Final(await self.pause(chat_id, kind, int(lib_id), int(days) if days else None))

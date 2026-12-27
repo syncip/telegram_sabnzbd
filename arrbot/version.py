@@ -14,9 +14,17 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 CHANGES = {
+    "2.1.0": "📶 Laufende Downloads als Leiste, die von selbst vollläuft: eine Nachricht pro Wunsch, bei Serien eine "
+             "Leiste für alle Folgen. Auch /downloads aktualisiert sich 15 Minuten lang selbst. "
+             "🤝 Zusagen gelten: Auf jeden Wunsch folgt eine Nachricht (gestartet, fertig, nichts gefunden oder "
+             "Problem). „Ich melde mich“ ohne passende Aktion lässt der Bot die KI nicht mehr sagen. "
+             "🔎 Serien und Filme sucht er unter mehreren Schreibweisen und dem Originaltitel, bevor er sagt, dass es "
+             "sie nicht gibt. Findet er keinen Download, sagt er, was er versucht hat, und sucht weiter",
+    "2.0.1": "/check testet die Direktsuche jetzt mit einem bekannten Film und warnt, wenn nichts Brauchbares kommt. "
+             "Neue Filme und Serien landen nicht mehr in einem Root-Ordner, den Radarr/Sonarr nicht erreicht",
     "2.0.0": "🤖 Autopilot: Der Bot bleibt selbst an jedem Wunsch dran. Findet Radarr/Sonarr/Chaptarr nichts, nimmt er "
              "ein deutsches Release in kleinerer Qualität oder sucht direkt beim Indexer (INDEXER_URL), auch unter "
              "deutschem und Originaltitel. Fehlgeschlagene Downloads ersetzt er, hängende Importe übernimmt er selbst. "

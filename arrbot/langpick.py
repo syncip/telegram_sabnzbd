@@ -155,6 +155,9 @@ def pick(releases: list[dict], target: int = 1080) -> list[dict]:
     """What to grab: the best season pack, else the best release per episode (movies: the best one)."""
     if not releases:
         return []
+    seasons = sorted({r["seasonNumber"] for r in releases if r.get("seasonNumber") is not None})
+    if len(seasons) > 1:  # several seasons asked for: the best choice for each
+        return [x for s in seasons for x in pick([r for r in releases if r.get("seasonNumber") == s], target)]
     packs = [r for r in releases if r.get("fullSeason")]
     if packs:
         return [max(packs, key=lambda r: _rank(r, target))]

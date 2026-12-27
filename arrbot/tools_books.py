@@ -540,10 +540,12 @@ class BookTools:
             log.info("Buch-Import %s: %s", p.title, e)
         self.books.save()
 
-    async def book_pilot(self) -> None:
-        """🤖 Requested books nobody is loading: choose a release or search the indexer directly."""
+    async def book_pilot(self) -> list[tuple[int, str, list[tuple[str, str]]]]:
+        """🤖 Requested books nobody is loading: choose a release or search the indexer directly. Returns what to
+        say (like book_deliveries): once per book, that it cannot be found yet."""
+        out: list[tuple[int, str, list[tuple[str, str]]]] = []
         if self.autopilot is None or self.chaptarr is None or self.books is None:
-            return
+            return out
         now = datetime.now().astimezone()
 
         def due(p: Any) -> bool:
@@ -552,12 +554,12 @@ class BookTools:
 
         todo = [p for p in self.books.items if due(p)][:2]
         if not todo:
-            return
+            return out
         try:
             queue = await self.chaptarr.queue()
         except ArrError as e:
             log.info("Chaptarr-Warteschlange: %s", e)
-            return
+            return out
         loading = {q.get("bookId") for q in queue}
         ids = {q.get("downloadId") for q in queue}
         for p in todo:
@@ -568,6 +570,9 @@ class BookTools:
                 except ArrError as e:
                     log.info("Buch %s: %s", p.title, e)
                     nzo = None
+                if nzo is None and not p.tries:
+                    out.append((p.chat_id, f"🔍 „{p.title}“ finde ich gerade nirgends. Ich suche {books.WAIT_DAYS} Tage "
+                                           "lang weiter und schicke es dir, sobald es da ist.", []))
                 if nzo is None:
                     wait = autopilot.RETRY[min(p.tries, len(autopilot.RETRY) - 1)]
                     p.tries += 1
@@ -576,6 +581,7 @@ class BookTools:
                     self._follow()[0][p.book_id] = nzo  # book_fast sends it when it is done
             p.next_try = (now + timedelta(minutes=wait)).isoformat()
         self.books.save()
+        return out
 
     async def book_fast(self) -> list[tuple[int, str, list[tuple[str, str]]]]:
         """Every few seconds, but only while a requested book downloads: as soon as SABnzbd is done, nudge

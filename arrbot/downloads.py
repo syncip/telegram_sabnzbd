@@ -14,7 +14,7 @@ from datetime import datetime, tzinfo
 from typing import Callable
 
 from .arr import ArrError
-from .sabnzbd import SabQueue, eta_text, size_text
+from .sabnzbd import SabQueue, SabSlot, eta_text, size_text
 from .state import Store, utcnow
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,15 @@ def bar(pct: float | None, width: int = BAR_WIDTH) -> str:
     return "█" * filled + "░" * (width - filled)
 
 
+def fill(pct: float | None, state: str = "downloading", width: int = BAR_WIDTH) -> str:
+    """'🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜' – the bar of a download; yellow while it is paused."""
+    full = max(0, min(width, int((pct or 0) / 100 * width + 0.5)))
+    return ("🟨" if state == PAUSED else "🟩") * full + "⬜" * (width - full)
+
+
+IMPORT_TEXT = "📦 Geladen – wird entpackt und einsortiert …"
+
+
 @dataclass
 class Item:
     key: str  # "radarr:12" – matches Tracked.key
@@ -50,6 +59,8 @@ class Item:
     position: int | None = None
     problems: list[str] = field(default_factory=list)
     owners: list[int] = field(default_factory=list)
+    done: int = 0  # series with several downloads as one entry (combine): episodes ready / wanted
+    want: int = 0
 
 
 @dataclass
@@ -61,6 +72,7 @@ class Snapshot:
     sab_paused: bool = False
     sab_speed: str | None = None
     sab_ok: bool | None = None  # None = SABnzbd not configured
+    jobs: dict[str, dict] = field(default_factory=dict)  # key -> Tracked.job of running series
 
 
 def _episode(q: dict) -> str | None:
@@ -82,6 +94,68 @@ def _arr_state(q: dict) -> str:
     if status == "downloading":
         return DOWNLOADING
     return QUEUED
+
+
+def _from_slot(it: Item, slot: SabSlot, q: SabQueue, now: datetime, tz: tzinfo) -> None:
+    """SABnzbd knows better than Radarr/Sonarr: live percentage, real state, finish time."""
+    it.pct, it.mb_total, it.mb_left, it.position = slot.percent, slot.mb_total, slot.mb_left, slot.position
+    if slot.mb_total:  # finer than SABnzbd's whole numbers
+        it.pct = max(0.0, min(100.0, 100 * (slot.mb_total - slot.mb_left) / slot.mb_total)) if slot.mb_left else slot.percent
+    if q.paused or slot.status == "Paused":
+        it.state = PAUSED
+    elif slot.status == "Downloading":
+        it.state = DOWNLOADING
+        it.speed = q.speed_text
+    else:
+        it.state = QUEUED
+    it.eta = eta_text(slot, now, tz, q.paused)
+
+
+def combine(items: list[Item], job: dict | None = None) -> Item:
+    """All downloads of one title as one entry with one bar. Series: counted by episodes, including the ones that
+    are already imported (`job`), so the bar only moves forward."""
+    job = job or {}
+    done = len(job.get("imported") or [])
+    weights = [max(len(i.episodes), 1) for i in items]
+    want = max(len(job.get("grabbed") or []), done + sum(weights)) if items[0].kind == "series" else 1
+    if len(items) == 1 and want <= weights[0]:
+        return items[0]
+    states = {i.state for i in items}
+    state = next((s for s in (DOWNLOADING, IMPORTING, QUEUED, PAUSED, PROBLEM) if s in states), QUEUED)
+    part = sum(w * (100 if i.state == IMPORTING else i.pct or 0) for w, i in zip(weights, items))
+    last = max((i for i in items if i.eta), key=lambda i: i.position if i.position is not None else -1, default=None)
+    places = [i.position for i in items if i.position is not None]
+    return Item(
+        key=items[0].key, kind=items[0].kind, title=items[0].title, episodes=[e for i in items for e in i.episodes],
+        state=state, pct=(100 * done + part) / want if items[0].kind == "series" else part / len(items),
+        mb_total=sum(i.mb_total for i in items), mb_left=sum(i.mb_left for i in items),
+        eta=last.eta if last else None, speed=next((i.speed for i in items if i.speed), None),
+        position=min(places, default=None), problems=[p for i in items for p in i.problems],
+        owners=items[0].owners, done=done, want=want)
+
+
+def progress_lines(it: Item) -> list[str]:
+    """The bar and what belongs to it (HTML), for the overview and the message that fills up."""
+    e = lambda s: html.escape(str(s), quote=False)  # noqa: E731
+    if it.state == PROBLEM:
+        return [f"⚠️ {e(problem_text(it.problems[0] if it.problems else ''))}"]
+    pct = 100.0 if it.state == IMPORTING and it.want <= 1 else it.pct
+    out = [f"{fill(pct, it.state)} " + (f"{min(pct, 100):.0f} %" if pct is not None else "? %")]
+    if it.want > 1:
+        out.append(f"📺 {it.done} von {it.want} Folgen fertig")
+    if it.state == IMPORTING:
+        return out + [IMPORT_TEXT]
+    if it.state == PAUSED:
+        return out + ["⏸ Angehalten in SABnzbd"]
+    if it.state == QUEUED:
+        place = f"⏳ Warteschlange, Platz {it.position + 1}" if it.position is not None else "⏳ Wartet auf den Start"
+        return out + [place + (f" · {size_text(it.mb_total)}" if it.mb_total else "")]
+    if it.mb_total:
+        out.append(f"{size_text(it.mb_total - it.mb_left)} von {size_text(it.mb_total)}"
+                   + (f" · ⚡ {e(it.speed)}" if it.speed else ""))
+    if it.eta:
+        out.append(f"⏱ {e(it.eta)}")
+    return out
 
 
 async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_configured: bool,
@@ -132,20 +206,23 @@ async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_
                 it.problems.insert(0, q["errorMessage"])
             slot = sab_queue.slots.get(q.get("downloadId") or "") if sab_queue else None
             if slot and it.state != PROBLEM:
-                # SABnzbd knows better than Radarr/Sonarr: live percentage, real state, finish time.
-                it.pct, it.mb_total, it.mb_left, it.position = slot.percent, slot.mb_total, slot.mb_left, slot.position
-                if sab_queue.paused or slot.status == "Paused":
-                    it.state = PAUSED
-                elif slot.status == "Downloading":
-                    it.state = DOWNLOADING
-                    it.speed = sab_queue.speed_text
-                else:
-                    it.state = QUEUED
-                it.eta = eta_text(slot, now, tz, sab_queue.paused)
+                _from_slot(it, slot, sab_queue, now, tz)
+            elif it.state == DOWNLOADING and sab_queue and size and left <= 0:
+                it.state = IMPORTING  # left SABnzbd's queue: unpacking, Radarr/Sonarr have not noticed yet
             elif it.state == DOWNLOADING and q.get("timeleft"):
                 it.eta = f"noch {q['timeleft']}"
             by_download[did] = it
             items.append(it)
+
+    # Sent to SABnzbd by the bot itself: Radarr/Sonarr do not always list these
+    for t in tracked.values() if sab_queue else ():
+        for d in t.direct:
+            slot = sab_queue.slots.get(d.get("nzo") or "")
+            if slot and d["nzo"] not in by_download:
+                it = Item(key=t.key, kind="movie" if t.service == "radarr" else "series", title=t.title,
+                          owners=list(t.chat_ids))
+                _from_slot(it, slot, sab_queue, now, tz)
+                items.append(it)
 
     queued_keys = {i.key for i in items}
     searching = [
@@ -162,7 +239,19 @@ async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_
         sab_paused=bool(sab_queue and sab_queue.paused),
         sab_speed=sab_queue.speed_text if sab_queue else None,
         sab_ok=(sab_queue is not None) if sab_configured else None,
+        jobs={t.key: t.job for t in tracked.values() if t.job},
     )
+
+
+def moving(snap: Snapshot, viewer: int, show_all: bool, query: str | None = None) -> bool:
+    """Is there a bar in this view that will still change?"""
+    return any((show_all or viewer in i.owners) and title_matches(query, i.title) and i.state != PROBLEM
+               for i in snap.items)
+
+
+def without_time(text: str) -> str:
+    """The view without its "Stand 12:03" line: only a real change is worth an edit."""
+    return text.rsplit("\n\n<i>", 1)[0] if text.endswith("</i>") and "Stand " in text[-60:] else text
 
 
 def _when(iso: str, now: datetime, tz: tzinfo) -> str:
@@ -227,8 +316,9 @@ def title_matches(query: str | None, title: str) -> bool:
 
 
 def render(snap: Snapshot, viewer: int, show_all: bool, name_of: Callable[[int], str],
-           tz: tzinfo, now: datetime | None = None, show_finished: bool = True, query: str | None = None) -> str:
-    """HTML for Telegram. show_all: everybody's downloads (admin). show_finished: include the done list.
+           tz: tzinfo, now: datetime | None = None, show_finished: bool = True, query: str | None = None,
+           live: bool = False) -> str:
+    """live: the message updates itself (live.py). HTML for Telegram. show_all: everybody's downloads (admin). show_finished: include the done list.
     query: only titles matching it (status of one search)."""
     now = now or utcnow()
     e = lambda s: html.escape(str(s), quote=False)  # noqa: E731
@@ -245,6 +335,12 @@ def render(snap: Snapshot, viewer: int, show_all: bool, name_of: Callable[[int],
         return (" " if inline else "\n") + f"👤 {e(', '.join(others))}"
 
     items = [i for i in snap.items if mine(i.owners, i.title)]
+    # One entry per title: ten episodes are one bar, not ten
+    by_key: dict[str, list[Item]] = {}
+    for i in items:
+        if i.state != PROBLEM:
+            by_key.setdefault(i.key, []).append(i)
+    items = [i for i in items if i.state == PROBLEM] + [combine(v, snap.jobs.get(k)) for k, v in by_key.items()]
     running = [i for i in items if i.state in (DOWNLOADING, IMPORTING)]
     problems = [i for i in items if i.state == PROBLEM]
     waiting = sorted((i for i in items if i.state in (QUEUED, PAUSED)),
@@ -266,19 +362,8 @@ def render(snap: Snapshot, viewer: int, show_all: bool, name_of: Callable[[int],
 
     if running:
         out.append("\n<b>⬇️ Läuft gerade</b>")
-        for it in running[:MAX_ACTIVE]:
-            lines = [f"{_icon(it)} <b>{e(it.title)}</b>{e(_eps(it))}"]
-            if it.state == IMPORTING:
-                lines.append("📦 Fertig geladen, wird importiert …")
-            else:
-                pct = f"{it.pct:.0f} %" if it.pct is not None else "? %"
-                lines.append(f"<code>{bar(it.pct)}</code> {pct}")
-                if it.mb_total:
-                    speed = f" · ⚡ {e(it.speed)}" if it.speed else ""
-                    lines.append(f"{size_text(it.mb_total - it.mb_left)} von {size_text(it.mb_total)}{speed}")
-                if it.eta:
-                    lines.append(f"⏱ {e(it.eta)}")
-            out.append("\n".join(lines) + who(it.owners))
+        for n, it in enumerate(running[:MAX_ACTIVE]):
+            out.append(("\n" if n else "") + "\n".join([f"{_icon(it)} <b>{e(it.title)}</b>{e(_eps(it))}", *progress_lines(it)]) + who(it.owners))
         if len(running) > MAX_ACTIVE:
             out.append(f"<i>… und {len(running) - MAX_ACTIVE} weitere</i>")
 
@@ -307,7 +392,8 @@ def render(snap: Snapshot, viewer: int, show_all: bool, name_of: Callable[[int],
         for it in waiting[:MAX_WAITING]:
             state = "⏸ pausiert" if it.state == PAUSED else (f"Platz {it.position + 1}" if it.position is not None else "wartet")
             size = f" · {size_text(it.mb_total)}" if it.mb_total else ""
-            out.append(f"{_icon(it)} {e(it.title)}{e(_eps(it))}\n    {state}{size}" + who(it.owners))
+            some = f"\n    {fill(it.pct, it.state)} {it.pct:.0f} %" if it.pct else ""  # started, now waiting
+            out.append(f"{_icon(it)} {e(it.title)}{e(_eps(it))}{some}\n    {state}{size}" + who(it.owners))
         if len(waiting) > MAX_WAITING:
             out.append(f"<i>… und {len(waiting) - MAX_WAITING} weitere</i>")
 
@@ -338,5 +424,8 @@ def render(snap: Snapshot, viewer: int, show_all: bool, name_of: Callable[[int],
             out.append("\nGerade läuft nichts. ✅ Fertige Downloads zeigt der Button unten.")
         else:
             out.append("\nGerade läuft nichts. Schreib mir einfach, was du sehen willst. 🎬")
-    out.append(f"\n<i>Stand {now.astimezone(tz):%H:%M} Uhr</i>")
-    return "\n".join(out)[:4096]
+    foot = f"\n<i>Stand {now.astimezone(tz):%H:%M} Uhr" + (" · läuft von selbst weiter" if live else "") + "</i>"
+    body = "\n".join(out)
+    while len(body) + len(foot) + 2 > 4096:  # whole lines only: a cut tag would make Telegram refuse the message
+        body = body.rsplit("\n", 1)[0]
+    return f"{body}\n{foot}"

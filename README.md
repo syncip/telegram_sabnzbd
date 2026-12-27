@@ -22,7 +22,16 @@ Der Bot bleibt an jedem Wunsch dran, bis er erfüllt ist (`AUTOPILOT: "0"` = fr�
    welches Release gemeint ist. Der Fund geht an SABnzbd in der Kategorie von Radarr/Sonarr/Chaptarr, die ihn importieren.
 4. Fehlgeschlagene Downloads ersetzt er. Hängt ein Import, übernimmt er ihn von Hand; klappt das nicht, löscht er den
    Download, sperrt das Release und holt ein anderes (höchstens zweimal pro Wunsch).
-5. Sonst neuer Versuch nach 30 Min., 2, 6, 12 Std., dann täglich, solange der Titel beobachtet wird (`TRACK_DAYS`).
+5. Sonst neuer Versuch nach 30 Min., 2, 6, 12 Std., dann täglich, nach 30 Versuchen alle 3 Tage. Ein offener Wunsch
+   wird nicht mehr vergessen.
+
+**Jeder Wunsch bekommt eine Antwort:** gestartet, fertig, nichts gefunden oder Problem. „Nichts gefunden“ kommt erst,
+wenn alle Wege oben durch sind, und nennt, was versucht wurde. Schreibt die KI „ich melde mich“, ohne etwas getan zu
+haben, muss sie es nachholen; sonst sagt der Bot ehrlich, dass nichts passiert ist.
+
+**Titel finden:** Kennt Sonarr/Radarr einen Namen nicht, probiert der Bot andere Schreibweisen (ohne „Serie“, Staffel,
+Jahr oder Untertitel, mit Umlauten, „&“ statt „und“) und die deutschen, englischen und Originaltitel von TMDB. Erst dann heißt es, dass es die
+Serie nicht gibt.
 
 Nur in einer anderen Sprache da? Dann fragt er den, der es sich gewünscht hat, ob er es so laden soll. Filme, die
 noch nicht fürs Heimkino erschienen sind, lädt er erst dann. Sind Radarr/Sonarr gerade nicht erreichbar, merkt er sich
@@ -37,8 +46,10 @@ Indexer-Unterkategorien trägt der Autopilot selbst in Radarr/Sonarr ein.
 
 Außerdem:
 
+- **Leiste, die vollläuft:** Startet ein Download, kommt eine Nachricht mit Balken, die der Bot alle 10 Sekunden
+  selbst aktualisiert, bis alles fertig ist. Serien haben einen Balken für alle Folgen („2 von 10 Folgen fertig“).
 - **/downloads** – laufende, wartende und fertige Downloads mit Fortschrittsbalken, Größe, Tempo und
-  Fertig-Uhrzeit, gebaut fürs Handy, mit 🔄-Button zum Aktualisieren. Jeder sieht nur seine eigenen,
+  Fertig-Uhrzeit, gebaut fürs Handy, aktualisiert sich 15 Minuten lang selbst (danach 🔄). Jeder sieht nur seine eigenen,
   der Admin auf Wunsch alle (mit Namen, wer es angefragt hat). Hängt ein Import in Radarr/Sonarr,
   steht er zusammengefasst unter „⚠️ Braucht Eingriff“, mit deutscher Erklärung und wo man klickt.
   „Was läuft gerade?“ zeigt nur Aktuelles, fertige Downloads per Button „✅ Fertige“.
@@ -373,7 +384,7 @@ die Ordner und Titel in Radarr deutsch.
 
 Für alle:
 
-- `/downloads` (auch `/status`) – deine Downloads mit Fortschritt
+- `/downloads` (auch `/status`) – deine Downloads mit Fortschritt, läuft von selbst weiter
 - `/verbrauch` – deine Anfragen, Tokens und Kosten, mit Balken bis zum Limit
 - `/neu` – Gespräch zurücksetzen. Sonst merkt sich der Bot die letzten 6 Fragen und Antworten samt dem, was
   er als Buttons gezeigt hat, bis `CONVERSATION_IDLE_MINUTES` (Standard 30) Minuten Pause sind – „die kenne ich
@@ -490,6 +501,7 @@ Telegram ─► bot.py ─► agent.py ─► llm.py (OpenAI / Gemini / Claude)
               │           ├─────► arr.py ─► Radarr / Sonarr
               │           └─────► tmdb.py ─► TMDB
               ├─► downloads.py (Übersicht)  ◄── sabnzbd.py ◄── SABnzbd
+              ├─► live.py ── alle 10 s: Leisten in den Nachrichten weiterschieben
 autopilot.py ── alle 30 s: offene Wünsche ──► Radarr / Sonarr / Chaptarr, newznab.py (Indexer) ─► SABnzbd
 tracker.py ── alle 60 s: /history/since + /queue + SABnzbd ──► Nachricht an den Chat
 ```

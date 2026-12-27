@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +18,7 @@ log = logging.getLogger(__name__)
 
 class ArrError(Exception):
     temporary = False  # the service is down or restarting: worth trying again later
+    gone = False  # this movie/series does not exist (any more)
 
 
 def _down(e: ArrError) -> ArrError:
@@ -70,6 +72,7 @@ class _ArrBase:
             except ValueError:
                 pass
             err = ArrError(f"{self.kind} {method} {path} -> HTTP {r.status_code}: {detail}")
+            err.gone = r.status_code == 404 and method == "GET" and bool(re.fullmatch(r"/(movie|series)/\d+", path))
             raise _down(err) if r.status_code in (502, 503, 504) else err
         if not r.content:
             return None
@@ -100,7 +103,8 @@ class _ArrBase:
         folders = await self._req("GET", "/rootfolder")
         if not folders:
             raise ArrError(f"In {self.kind} ist kein Root-Ordner angelegt.")
-        return folders[0]["path"]
+        # Not the one Radarr/Sonarr cannot reach (moved or old folder): nothing could be imported there.
+        return next((f for f in folders if f.get("accessible", True)), folders[0])["path"]
 
     async def history_since(self, since: datetime) -> list[dict]:
         params = {"date": since.strftime("%Y-%m-%dT%H:%M:%SZ"), **self._history_params}
@@ -408,7 +412,22 @@ class Sonarr(_ArrBase):
             return created
 
         series["addOptions"] = {"monitor": monitor, "searchForMissingEpisodes": search}
-        return await self._req("POST", "/series", json=series)
+        created = await self._req("POST", "/series", json=series)
+        chat = debuglog.CURRENT.get()
+        if search and monitor != "future" and chat is not None and self.on_search_done:
+            self._background(self._follow_first_search(chat, created["id"]))
+        return created
+
+    async def _follow_first_search(self, chat: int, series_id: int) -> None:
+        """Sonarr searches a new series by itself after loading its episodes. Find that search and wait for its
+        result, so "nothing found" is noticed right away and not only by the clock."""
+        for _ in range(self.READY_TRIES):
+            await asyncio.sleep(self.READY_EVERY)
+            for c in await self._req("GET", "/command") or []:
+                if c.get("name") in ("MissingEpisodeSearch", "SeriesSearch") \
+                        and (c.get("body") or {}).get("seriesId") == series_id:
+                    await self._watch_command(chat, c["name"], c["id"], {"seriesId": series_id})
+                    return
 
     async def set_seasons_monitored(self, series_id: int, seasons: list[int]) -> dict:
         series = await self.get(series_id)

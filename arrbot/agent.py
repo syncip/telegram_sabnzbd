@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable
@@ -27,7 +28,8 @@ MAX_STEPS = 8
 SYSTEM_PROMPT = """Du steuerst Radarr (Filme) und Sonarr (Serien) einer privaten Mediathek per Werkzeugen. Antworte immer auf Deutsch, sehr kurz, und nenne Titel mit ihrem deutschen Titel. Schreib zu Werkzeugaufrufen keinen Text.
 - Link: open_url, dann mit der ID suchen ("imdb:tt…", "tmdb:…", "tvdb:…"), sonst mit Titel/Jahr.
 - Sonst zuerst search_movies/search_series. Nie IDs raten. Film oder Serie unklar: kurz fragen.
-- Nichts gefunden: selbst weiter versuchen (deutscher, englischer, Originaltitel, andere Schreibweise, ohne Jahr), erst nach 3 Versuchen nachfragen.
+- Kündige nie etwas an und behaupte nie, etwas sei erledigt ("ich suche …", "ich melde mich", "ist hinzugefügt"), ohne im selben Schritt das Werkzeug dafür aufzurufen: Nur Werkzeuge tun etwas. Dass der Bot sich meldet, schreibt er selbst dazu. Geht etwas nicht, sag das ehrlich.
+- Nichts gefunden: Die Suche probiert Schreibweisen, ohne Jahr und TMDB schon selbst. Versuch noch den deutschen, englischen und Originaltitel und (Film statt Serie / Serie statt Film), wenn ein "hinweis" das sagt. Erst nach 3 verschiedenen Titeln: klar sagen, dass du es nicht findest und was du probiert hast, und nach Link, Jahr oder Darsteller fragen.
 - Ein passender Treffer: add_movie/add_series. Ist klar, welcher gemeint ist (genauer Titel, "der neue", mit Abstand bekanntester), nimm ihn ohne Rückfrage. Mehrere wirklich gleich plausible (Remakes, Ableger wie Dragon Ball Z / Z Kai / Super): offer_titles mit ihren IDs, keine eigene Liste.
 - seasons/monitor nur, wenn der Nutzer Staffeln nennt ("alle" = monitor all, "nur neue" = future, "neueste" = last_season). Sonst weglassen: der Bot fragt per Buttons.
 - Serie schon da (lib_id): trotzdem add_series, der Bot bietet fehlende Staffeln an.
@@ -160,6 +162,41 @@ class Conversation:
 
 MEMORY_TURNS = 12  # 6 exchanges
 
+# ---- empty promises ----------------------------------------------------------------------------------
+# The AI sometimes writes "Ich suche das und melde mich" without calling a tool: nothing would happen. Caught here.
+LOOK_ONLY = {"search_movies", "search_series", "open_url", "list_quality_profiles", "more_tools", "book_charts"}
+PROMISE = re.compile(
+    r"\bich (melde mich|gebe? (dir |euch )?(dann |sofort |gleich )?bescheid|sage? (dir |euch )?(dann |sofort )?bescheid|"
+    r"informiere|benachrichtige|kümmere|bleibe? dran|behalte|"
+    r"(suche|lade|starte|füge|lösche|prüfe|schaue|versuche|hole|merke|probiere|beobachte)\b(?! nur\b))|"
+    r"\b(melde ich mich|gebe ich (dir |euch )?bescheid|sage? ich (dir |euch )?bescheid)|"
+    r"\bich werde\b.{0,80}\b(suchen|laden|herunterladen|melden|hinzufügen|starten|prüfen|löschen|versuchen|informieren)\b|"
+    r"\b(suche|download)\b.{0,40}\b(gestartet|läuft jetzt|startet|wird gestartet)\b|"
+    r"\b(habe|hab|wurde|ist|sind|wird)\b.{0,80}\b(hinzugefügt|gestartet|angestoßen|vorgemerkt|gelöscht|pausiert|"
+    r"eingerichtet)\b|"
+    r"\b(einen|kleinen) (moment|augenblick)\b|\bmoment bitte\b", re.I)
+# "ist schon hinzugefügt", "wurde nicht gelöscht", "wenn du willst, suche ich": no promise
+NO_PROMISE = re.compile(r"\b(schon|bereits|nicht|kein(e|en)?|nichts|wenn du|falls du|sobald du|sag(st)? (mir|einfach)|soll ich|"
+                        r"kann ich|möchtest du|willst du)\b", re.I)
+NUDGE = ("[Hinweis vom Bot, nicht vom Nutzer: Deine letzte Antwort hat der Nutzer nicht bekommen. Du hast etwas "
+         "angekündigt oder als erledigt gemeldet, aber kein Werkzeug aufgerufen – es ist nichts passiert. Ruf jetzt das "
+         "passende Werkzeug auf. Geht das nicht, sag ehrlich, was nicht geht, oder stell eine kurze Rückfrage. "
+         "Keine Ankündigungen.]")
+EMPTY = ("[Hinweis vom Bot, nicht vom Nutzer: Deine Antwort war leer. Ruf das passende Werkzeug auf oder antworte kurz.]")
+NOT_DONE = "⚠️ Das habe ich gerade nicht hinbekommen – es ist noch nichts passiert. Sag es bitte nochmal, z. B. „Lade Dark Staffel 1“."
+
+
+THANKS = re.compile(r"^\W*(ja,? )?(vielen dank|danke|ok(ay)?|super|top|alles klar|gut|prima|perfekt|cool|klasse|passt|"
+                    r"supi|nice|geil)\b.{0,30}$", re.I | re.S)
+
+
+def empty_promise(text: str) -> bool:
+    """Does the answer announce or claim something? Questions and "wenn du willst …" do not count."""
+    for s in re.split(r"(?<=[.!?…])\s+|\n+", text or ""):
+        if PROMISE.search(s) and not s.rstrip(" *_)").endswith("?") and not NO_PROMISE.search(s):
+            return True
+    return False
+
 
 class Agent:
     def __init__(self, provider: LLMProvider, tools: ToolRunner, idle_minutes: int, max_messages: int):
@@ -232,6 +269,11 @@ class Agent:
                 ctx = (f"{ctx}\n" if ctx else "") + f"[Zuletzt hat der Bot dir außerhalb des Gesprächs geschrieben: {said}]"
             work.append(Turn(role="user", text=f"{ctx}\n{text}" if ctx else text))
             replies: list[str] = []
+            acted: list[str] = []  # tools that did or showed something in this turn
+            nudged = False
+            # "Danke!" – "Gern, ich melde mich dann": true while a wish of this chat is open
+            thanks = bool(THANKS.match(text)) and any(chat_id in t.chat_ids and not t.completed
+                                                      for t in self.tools.store.state.tracked.values())
             try:
                 for step in range(MAX_STEPS):
                     started = time.monotonic()
@@ -251,10 +293,22 @@ class Agent:
                                      f"{u.get('input', '?')} rein / {u.get('output', '?')} raus"
                                      + (f" – „{debuglog.short(turn.text, 120)}“" if turn.text else ""))
                     work.append(turn)
-                    if turn.text:
-                        replies.append(turn.text)
                     if not turn.tool_calls:
+                        said = (turn.text or "").strip()
+                        wrong = not acted and (not said or empty_promise(said)) and not (said and thanks)
+                        if wrong and not nudged:
+                            nudged = full = True  # once: do it, with every tool at hand
+                            debuglog.LOG.add("🧯", "Leere Antwort" if not said else f"Versprechen ohne Werkzeug: {said}")
+                            log.info("chat %s: Antwort ohne Tat zurückgewiesen: %r", chat_id, said[:200])
+                            work.append(Turn(role="user", text=NUDGE if said else EMPTY))
+                            continue
+                        if wrong:
+                            replies.append(NOT_DONE)
+                        elif said:
+                            replies.append(said)
                         break
+                    if turn.text and not empty_promise(turn.text):  # the tools say themselves what happened
+                        replies.append(turn.text)
                     log.info("chat %s tools: %s", chat_id, [(c.name, c.args) for c in turn.tool_calls])
                     results = []
                     for c in turn.tool_calls:
@@ -265,14 +319,24 @@ class Agent:
                             debuglog.LOG.add("🔧", f"{c.name}({debuglog.short(json.dumps(c.args, ensure_ascii=False), 200)})")
                             r = await self.tools.run(c, chat_id)
                             results.append(r)
+                            if not r.is_error and c.name not in LOOK_ONLY:
+                                acted.append(c.name)
                             out = r.final if r.final is not None else r.content
                             debuglog.LOG.add("❌" if r.is_error else "↩️",
                                              f"{c.name}: {debuglog.short(out or '(Buttons/Ansicht)', 300)}")
                     work.append(Turn(role="tool", tool_results=results))
+                    if not all(r.final is not None and not r.is_error for r in results):
+                        # Some are done, the AI goes on with the rest: what is done must not get lost.
+                        for r in results:
+                            if r.final is not None and not r.is_error:
+                                if r.final:
+                                    replies.append(r.final)
+                                r.content = ("Erledigt. Der Nutzer sieht dazu schon: "
+                                             + (r.final[:300] or "Buttons/Übersicht") + " – nicht wiederholen.")
                     if all(r.final is not None and not r.is_error for r in results):
                         # Action done (or handed to buttons): no further AI call, fresh start next time.
                         replies += [r.final for r in results if r.final]
-                        conv.log = (conv.log + _short_context(text, replies, self.tools.shown_text(chat_id)))[-MEMORY_TURNS:]
+                        conv.log = (conv.log + _short_context(text, replies, self.tools.shown_text(chat_id), acted))[-MEMORY_TURNS:]
                         conv.history = list(conv.log)
                         return "\n\n".join(replies)
                 else:
@@ -280,17 +344,21 @@ class Agent:
             except LLMError as e:
                 # Drop the failed exchange so the history stays consistent.
                 debuglog.LOG.add("⚠️", f"KI-Fehler: {e}")
-                return f"⚠️ {e}"
+                return "\n\n".join([*replies, f"⚠️ {e}"])  # what was done before the error stays said
 
             conv.history = work
-            conv.log = (conv.log + _short_context(text, replies, self.tools.shown_text(chat_id)))[-MEMORY_TURNS:]
-            return "\n\n".join(replies) or "Erledigt."
+            conv.log = (conv.log + _short_context(text, replies, self.tools.shown_text(chat_id), acted))[-MEMORY_TURNS:]
+            return "\n\n".join(replies)
 
 
-def _short_context(question: str, replies: list[str], shown: str = "") -> list[Turn]:
+def _short_context(question: str, replies: list[str], shown: str = "", tools: list[str] | None = None) -> list[Turn]:
     """One exchange in short (~50-200 tokens): the question, the answer and what was shown as buttons (the
-    suggested titles …), without the long tool results. Enough for "und der Status?", "die kenne ich schon"."""
-    answer = " ".join(" ".join(replies).split())[:300]
+    suggested titles …), without the long tool results. Enough for "und der Status?", "die kenne ich schon".
+    What a tool did is marked as such, and "Ich melde mich …" is left out: otherwise the AI reads its own old answers
+    as "just write that it is done" and copies them without calling the tool."""
+    answer = re.sub(r"\s*Ich melde mich[^.!\n]*[.!]?", "", " ".join(" ".join(replies).split()))[:300]
+    if tools and answer:
+        answer = f"[Ergebnis von {', '.join(dict.fromkeys(tools))}: {answer}]"
     if shown:
         answer = (answer + " " if answer else "") + "[Gezeigt: " + " ".join(shown.split())[:700] + "]"
     if not answer:

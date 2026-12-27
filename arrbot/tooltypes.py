@@ -219,6 +219,24 @@ def release_languages(releases: list[dict]) -> dict:
     return {"releases": len(releases), "deutsch": sum(1 for r in releases if german(r))}
 
 
+def promise(store: Any, chat_id: int, many: bool = False) -> str:
+    """"Ich melde mich …" – only what this chat will really hear (it may have switched messages off or be mute)."""
+    from . import notify
+
+    if str(chat_id) in store.state.muted:
+        return "Du hast Meldungen gerade stumm – den Stand zeigt dir /downloads."
+    p = notify.prefs(store, chat_id)
+    if p["start"]:
+        return ("Ich melde mich, wenn " + ("Downloads starten" if many else "der Download startet")
+                + (" – oder wenn ich nichts finde." if p["nothing"] else "."))
+    if p["done"]:
+        return ("Ich melde mich, wenn alles fertig ist" if many else "Ich melde mich, wenn es fertig ist") \
+            + (" – oder wenn ich nichts finde." if p["nothing"] else ".")
+    if p["nothing"]:
+        return "Ich melde mich, wenn ich nichts finde. Den Stand zeigt dir /downloads."
+    return "Den Stand zeigt dir /downloads."
+
+
 def mute(store: Any, chat_id: int, minutes: int | None) -> str:
     """Mute download messages for this chat (minutes) or switch them on again (None)."""
     from datetime import datetime, timezone

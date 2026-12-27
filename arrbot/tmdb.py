@@ -155,6 +155,13 @@ class TMDB:
         data = await self._get(path, language=LANG)
         return data.get("title") or data.get("name")
 
+    async def names(self, kind: str, tmdb_id: int) -> dict:
+        """{"title": German, "original", "year"} of one title."""
+        d = await self._get(f"/movie/{tmdb_id}" if kind == "movie" else f"/tv/{tmdb_id}", language=LANG)
+        raw = (d.get("release_date") or d.get("first_air_date") or "")[:4]
+        return {"title": d.get("title") or d.get("name") or "?", "year": int(raw) if raw.isdigit() else None,
+                "original": d.get("original_title") or d.get("original_name") or ""}
+
     async def german_titles(self, kind: str, ids: list[int]) -> dict[int, str]:
         async def one(i: int) -> tuple[int, str | None]:
             try:

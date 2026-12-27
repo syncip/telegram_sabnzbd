@@ -44,10 +44,11 @@ from .sabnzbd import SABnzbd, SabError
 from .state import Store, Tracked, utcnow
 from .tmdb import TMDB
 from .tools import Candidate, Final, Flow, Offer, ToolRunner, View, mute, release_languages
+from .tooltypes import promise
 from .tracker import Tracker
 from . import activity, approval, cleanup, guard, monthly, recipes, sitewatch, wishlist, extras, german, health, listen, media, plex, profiles, stats, version, watch
 from . import admin as admin_view
-from . import autopilot, busy, inbox as inbox_mod, langpick, newznab, qprofiles
+from . import autopilot, busy, inbox as inbox_mod, langpick, live, newznab, qprofiles, tracker as tracker_mod
 from .profiles import ProfileStore
 from .agent import PRICES, UsageStats
 from .users import ADMIN, BLOCKED, PENDING, USER, UserStore, limit_text, quality_label
@@ -70,9 +71,9 @@ HELP = (
     "• „Was Lustiges unter 90 Minuten“ / „Wie Dark, aber lustiger“ / „Inception fand ich super“\n"
     "• „Schick mir jeden Sonntag einen Wochenrückblick“\n"
     "• einen Link von IMDb, TMDB, Trakt, Letterboxd, JustWatch …\n\n"
-    "Ich sage Bescheid, wenn ein Download startet, wann er fertig ist und ob es Probleme gibt – "
+    "Ich sage Bescheid, wenn ein Download startet, wann er fertig ist, wenn ich nichts finde und ob es Probleme gibt – "
     "was davon, stellst du unter /meldungen ein („nur wenn fertig“ geht auch per Text).\n\n"
-    "/downloads – deine Downloads mit Fortschritt\n"
+    "/downloads – deine Downloads mit Leiste, läuft von selbst weiter\n"
     "/verbrauch – deine Anfragen und Limits\n"
     "/profil – was ich über deinen Geschmack weiß\n"
     "/kalender – was diese Woche kommt\n"
@@ -361,6 +362,26 @@ def build_app(cfg: Config) -> Application:
                       hint=no_release_hint, pilot=pilot)
     tracker.is_admin = users.is_admin
 
+    # ---- 📶 progress bars that fill up by themselves -----------------------------------------
+    async def live_send(chat_id: int, text: str, markup: InlineKeyboardMarkup | None = None) -> int:
+        return (await app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup)).message_id
+
+    async def live_edit(chat_id: int, msg: int, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+        await app.bot.edit_message_text(text, chat_id, msg, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+    async def live_delete(chat_id: int, msg: int) -> None:
+        await app.bot.delete_message(chat_id, msg)
+
+    async def live_view(viewer: int, show_all: bool, finished: bool, query: str | None, snap: downloads.Snapshot,
+                        running: bool) -> tuple[str, InlineKeyboardMarkup]:
+        return await downloads_message(viewer, show_all and users.is_admin(viewer), finished, query, snap, running)
+
+    bars = live.Live(store, live_send, live_edit, live_delete, lambda: downloads_snapshot(), live_view)
+    tracker.live = bars.start
+
+    async def live_job(_: ContextTypes.DEFAULT_TYPE) -> None:
+        await bars.tick()
+
     # ---- 🩺 search done, nothing loaded: say why right away ----------------------------------
     diagnosed: dict[str, float] = {}  # key -> when last explained (several commands per request)
     lang_offers: dict[str, tuple[langpick.LangOffer, int]] = {}  # "only in Korean": offer, wanted resolution
@@ -387,6 +408,12 @@ def build_app(cfg: Config) -> Application:
         if item_id is None:
             return
         if pilot is not None:
+            ids = body.get("movieIds") or [item_id]
+            if len(ids) > 1:  # a whole film series in one search: which ones were loaded is in none of the messages
+                for i in ids:
+                    if (t := store.state.tracked.get(f"radarr:{i}")) and not t.grabbed:
+                        pilot.soon(t, timedelta(minutes=1))
+                return
             await pilot_after_search(chat_id, svc, kind, item_id, season, n)
             return
         field_ = "movieId" if kind == "movie" else "seriesId"
@@ -446,11 +473,13 @@ def build_app(cfg: Config) -> Application:
             debuglog.LOG.late(chat_id, "⬇️", f"{svc.kind}: {n} Download(s) gestartet")
             return
         item = await svc.get(item_id)
+        key = f"{'radarr' if kind == 'movie' else 'sonarr'}:{item_id}"
         if kind == "movie" and item.get("hasFile"):
+            if (t := store.state.tracked.get(key)) and chat_id in t.promised:
+                t.promised.remove(chat_id)
             await tracker.tell(chat_id, f"👍 {item.get('title')} liegt schon vor, etwas Besseres gibt es gerade nicht.",
                                kind="nothing")
             return
-        key = f"{'radarr' if kind == 'movie' else 'sonarr'}:{item_id}"
         t = store.state.tracked.get(key) or store.track(key.split(":")[0], item_id, item.get("title", "?"), chat_id)
         pilot.soon(t, timedelta(seconds=0 if kind == "movie" else 40))  # series: one search command per season
 
@@ -458,12 +487,24 @@ def build_app(cfg: Config) -> Application:
         """Told once per wish, to whoever asked for it (not to the admins)."""
         kind = "movie" if t.service == "radarr" else "series"
         waiting = "Ich suche von selbst weiter und lade es, sobald es da ist – du musst nichts tun."
+        tried = [("Radarr" if kind == "movie" else "Sonarr") + " auf allen Indexern",
+                 f"{len(r.releases)} gefundene Releases einzeln geprüft" if r.releases else "die Release-Liste (leer)"]
+        if r.names:
+            tried.append("den Indexer direkt nach " + ", ".join(f"„{x}“" for x in r.names[:4]))
+        tried_line = "\n🔎 Schon versucht: " + "; ".join(tried) + "."
         base = [("🗑 Löschen", f"n:rm:{t.key}"), ("👍 Okay", "n:ok")]
         if r.status == "early":
-            when = f" (erwartet ab {date.fromisoformat(r.note):%d.%m.%Y})" if r.note else ""
+            when = f" ({'erwartet' if kind == 'movie' else 'los geht es'} ab {date.fromisoformat(r.note):%d.%m.%Y})" if r.note else ""
+            what = "ist noch nicht fürs Heimkino erschienen" if kind == "movie" else ": Es ist noch keine Folge erschienen"
             for chat in t.chat_ids:
-                await tracker.tell(chat, f"📅 {t.title} ist noch nicht fürs Heimkino erschienen{when}. "
+                await tracker.tell(chat, f"📅 {t.title}{' ' if kind == 'movie' else ''}{what}{when}. "
                                          "Ich lade es automatisch, sobald es da ist.", base, kind="nothing")
+            return
+        if r.part:  # some episodes came, these did not
+            eps = tracker_mod._span(r.missing)
+            for chat in t.chat_ids:
+                await tracker.tell(chat, f"🔍 {t.title}: Den Rest habe ich, aber {eps} finde ich gerade nirgends. {waiting}"
+                                         + tried_line, base, kind="nothing")
             return
         svc = radarr if kind == "movie" else sonarr
         season = r.seasons[0] if len(r.seasons) == 1 else None
@@ -476,11 +517,12 @@ def build_app(cfg: Config) -> Application:
         for i, chat in enumerate(t.chat_ids):
             cap = tools.max_quality(chat)
             rels = [x for x in r.releases if not cap or langpick._res(x) <= cap]
-            offer, text = None, f"🔍 {t.title}: Gerade gibt es nichts Passendes. {waiting}"
-            if kind == "movie" or season is not None:
+            what = t.title + (f" (Staffel {', '.join(map(str, r.seasons))})" if r.seasons else "")
+            offer, text = None, f"🔍 {what}: Ich finde gerade nichts Passendes. {waiting}{tried_line}"
+            if rels:
                 args = (kind, t.arr_id, season, chat, t.title, profile.get("name", ""), rels)
                 if offer := langpick.build(*args):
-                    text = (f"🗣 {t.title} gibt es gerade nur auf {' und '.join(offer.groups)}, nicht auf Deutsch. "
+                    text = (f"🗣 {what} gibt es gerade nur auf {' und '.join(offer.groups)}, nicht auf Deutsch. "
                             "Ich warte auf Deutsch und lade es dann von selbst – oder soll ich es jetzt so laden?")
                 elif offer := langpick.choices(*args):
                     text += "\nOder nimm jetzt eine davon:"
@@ -521,6 +563,7 @@ def build_app(cfg: Config) -> Application:
 
     if pilot is not None:
         pilot.tell = lambda t, text, kind: tracker._notify(t, text, kind=kind)
+        pilot.answer = lambda t, text, kind: tracker._notify(t, text, kind=kind, only=list(t.promised))
         pilot.nothing, pilot.judge, pilot.german_title = pilot_nothing, pilot_judge, pilot_title
         pilot.max_gb, pilot.problem, pilot.solved = pilot_max_gb, pilot_problem, inbox.resolve
 
@@ -639,6 +682,8 @@ def build_app(cfg: Config) -> Application:
             failed = f"{type(e).__name__}: {e}"
             reply = f"⚠️ Da ist intern etwas schiefgelaufen ({type(e).__name__}: {e})."
         finally:
+            if failed and (done := [f for _, err, f in tools.trace.get(chat_id, []) if f and not err]):
+                reply = "\n\n".join([*done, reply + " Das oben ist aber erledigt."])
             typing.cancel()
             answering.discard(chat_id)
             mine = busy_with.get(chat_id) or []
@@ -816,7 +861,7 @@ def build_app(cfg: Config) -> Application:
         await send_books(await tools.book_deliveries())
 
     async def book_pilot_job(_: ContextTypes.DEFAULT_TYPE) -> None:
-        await tools.book_pilot()
+        await send_books(await tools.book_pilot())
 
     async def book_fast_job(_: ContextTypes.DEFAULT_TYPE) -> None:
         """📚 While a requested book downloads: send it right when SABnzbd and Chaptarr are done."""
@@ -920,8 +965,9 @@ def build_app(cfg: Config) -> Application:
             text = f"❌ {offer.done(lang).capitalize()} ging es nicht: {failed[0] if failed else 'kein passendes Release'}"
         else:
             what = offer.title + (f" (Staffel {offer.season})" if offer.season is not None else "")
+            store.track("radarr" if offer.kind == "movie" else "sonarr", offer.arr_id, offer.title, query.message.chat_id)
             text = (f"⬇️ {what}: {grabbed} Release{'s' if grabbed > 1 else ''} {offer.done(lang)} geholt. "
-                    "Ich melde mich, wenn der Download startet.")
+                    + promise(store, query.message.chat_id))
             if offer.kind == "series" and lang in offer.targets:
                 text += (f"\nℹ️ Weitere Staffeln und neue Folgen sucht Sonarr weiter mit "
                          f"„{offer.profile or 'deinem Profil'}“.")
@@ -981,8 +1027,7 @@ def build_app(cfg: Config) -> Application:
         raw = (q or "").replace(":", " ").encode("utf-8")[:40]
         return raw.decode("utf-8", "ignore").strip()
 
-    async def downloads_message(viewer: int, show_all: bool, finished: bool = True,
-                                query: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    async def downloads_snapshot() -> downloads.Snapshot:
         sab_queue = None
         if sab:
             try:
@@ -992,10 +1037,15 @@ def build_app(cfg: Config) -> Application:
         book_owners: dict[int, list[int]] = {}
         for p in (tools.books.items if tools.books else []):
             book_owners.setdefault(p.book_id, []).append(p.chat_id)
-        snap = await downloads.collect(radarr, sonarr, store, sab_queue, sab is not None, tz,
+        return await downloads.collect(radarr, sonarr, store, sab_queue, sab is not None, tz,
                                        chaptarr=tools.chaptarr, book_owners=book_owners)
+
+    async def downloads_message(viewer: int, show_all: bool, finished: bool, query: str | None,
+                                snap: downloads.Snapshot, running: bool) -> tuple[str, InlineKeyboardMarkup]:
+        """running: the message keeps itself up to date (live.py)."""
         query = _cb_query(query) or None
-        text = downloads.render(snap, viewer, show_all, users.name, tz, show_finished=finished, query=query)
+        text = downloads.render(snap, viewer, show_all, users.name, tz, show_finished=finished, query=query,
+                                live=running)
         # callback "d:<a|m>:<f|->[:<title filter>]": all/mine, with/without the finished list
         mode, fin, q = ("a" if show_all else "m"), ("f" if finished else "-"), (f":{query}" if query else "")
         row = [InlineKeyboardButton("🔄 Aktualisieren", callback_data=f"d:{mode}:{fin}{q}")]
@@ -1013,12 +1063,16 @@ def build_app(cfg: Config) -> Application:
     async def send_downloads(chat_id: int, viewer: int, finished: bool = True, query: str | None = None) -> None:
         try:
             # One title: show everybody's (the search may have been started by someone else) and its finished state.
-            text, markup = await downloads_message(viewer, users.is_admin(viewer), finished or bool(query), query)
+            show_all, finished, snap = users.is_admin(viewer), finished or bool(query), await downloads_snapshot()
+            running = downloads.moving(snap, viewer, show_all, query)
+            text, markup = await downloads_message(viewer, show_all, finished, query, snap, running)
         except Exception as e:  # noqa: BLE001
             log.exception("Downloads-Übersicht fehlgeschlagen")
             await app.bot.send_message(chat_id, f"⚠️ Konnte die Downloads nicht abrufen: {e}")
             return
-        await app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        msg = await app.bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        if running:
+            bars.watch_view(chat_id, msg.message_id, viewer, show_all, finished, query, text)
 
     async def on_downloads(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         await send_downloads(update.effective_chat.id, update.effective_user.id)
@@ -1034,11 +1088,15 @@ def build_app(cfg: Config) -> Application:
         finished = len(parts) < 3 or parts[2] == "f"
         title = parts[3] if len(parts) > 3 else None
         try:
-            text, markup = await downloads_message(viewer, show_all, finished, title)
+            snap = await downloads_snapshot()
+            running = downloads.moving(snap, viewer, show_all, title)
+            text, markup = await downloads_message(viewer, show_all, finished, title, snap, running)
         except Exception as e:  # noqa: BLE001
             await query.answer(f"Fehler: {e}"[:190], show_alert=True)
             return
         await query.answer("Aktualisiert")
+        if running:
+            bars.watch_view(query.message.chat_id, query.message.message_id, viewer, show_all, finished, title, text)
         try:
             await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
         except BadRequest as e:
@@ -1096,7 +1154,7 @@ def build_app(cfg: Config) -> Application:
         extra.append("🤖 Autopilot: " + ("an" if pilot else "aus") + f" · Admin-Meldungen: {'ruhig' if inbox.quiet else 'alles'}")
         if indexer is not None:
             try:
-                extra.append(f"🗺 Direktsuche beim Indexer: {await indexer.caps()} ✅")
+                extra.append(f"🗺 Direktsuche beim Indexer: {await indexer.caps()}")
             except newznab.IndexerError as e:
                 extra.append(f"🗺 Direktsuche beim Indexer: ❌ {e}")
         elif pilot:
@@ -2333,6 +2391,8 @@ def build_app(cfg: Config) -> Application:
             except BadRequest as e:  # admin never wrote to the bot yet
                 log.info("Admin-Befehle für %s nicht gesetzt: %s", admin, e)
         application.job_queue.run_repeating(poll_job, interval=cfg.poll_interval, first=5)
+        application.job_queue.run_repeating(live_job, interval=live.EVERY, first=15, name="fortschritt",
+                                            job_kwargs={"max_instances": 2})
         if pilot is not None:  # own guard against overlapping rounds, so a late start is no warning
             application.job_queue.run_repeating(pilot_job, interval=30, first=20, name="autopilot",
                                                 job_kwargs={"max_instances": 3})

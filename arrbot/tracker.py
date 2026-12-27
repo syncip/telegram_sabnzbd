@@ -23,7 +23,7 @@ GRABBED = "grabbed"
 IMPORTED = {"downloadFolderImported", "movieFolderImported", "seriesFolderImported"}
 FAILED = "downloadFailed"
 SEEN_KEEP = 500
-PENDING_POLLS = 10  # how long to wait for a grabbed download to show up in SABnzbd
+PENDING_POLLS = 3  # polls to wait for a grabbed download to show up in SABnzbd; then it is announced without a time
 
 
 def _parse(ts: str) -> datetime:
@@ -76,7 +76,9 @@ class Tracker:
         self.send = send
         self.no_release = timedelta(minutes=no_release_minutes)
         self.track_for = timedelta(days=track_days)
-        self.seen: dict[str, list[int]] = defaultdict(list)
+        self.seen: dict[str, list[int]] = defaultdict(list, {k: list(v) for k, v in store.state.seen.items()})
+        # live(wish, chat, text) sends "Download gestartet" as a message whose bar fills up (live.py)
+        self.live: Callable[[Tracked, int, str], Awaitable[None]] | None = None
         self.sab = sab
         self.hint = hint  # extra text for the "no release" notice, e.g. German release dates
         self.tz = tz or ZoneInfo("Europe/Berlin")
@@ -127,16 +129,19 @@ class Tracker:
     async def _check_pending(self) -> None:
         if not self.sab_queue:
             return
-        for t in self.store.state.tracked.values():
-            still = []
-            for download_id, waited in t.pending_downloads:
-                line = self.sab_line(download_id)
-                if line:
-                    head = "⬇️ Download gestartet: " if self.pilot else ""
-                    await self._notify(t, f"{head}{t.title}\n{line}", kind="start")
-                elif waited + 1 < PENDING_POLLS:
-                    still.append([download_id, waited + 1])
-            t.pending_downloads = still
+        for t in list(self.store.state.tracked.values()):
+            if not t.pending_downloads:
+                continue
+            head = f"⬇️ Download gestartet: {t.title}" if self.pilot else t.title
+            line = next((x for d, _ in t.pending_downloads if (x := self.sab_line(d))), None)
+            if line:  # many episodes at once: one message, not one per download
+                t.pending_downloads = []
+                await self._notify(t, f"{head}\n{line}", kind="start")
+                continue
+            waiting = [[d, n + 1] for d, n in t.pending_downloads if n + 1 < PENDING_POLLS]
+            if not waiting and self.pilot:  # was held back for the time: say it without one, never swallow it
+                await self._notify(t, head, kind="start")
+            t.pending_downloads = waiting
 
     async def _poll_history(self, name: str, svc: _ArrBase) -> None:
         st = self.store.state
@@ -162,6 +167,7 @@ class Tracker:
             if key in st.tracked:
                 groups[(key, rec.get("eventType", ""))].append(rec)
         del seen[:-SEEN_KEEP]
+        st.seen[name] = seen[-100:]
         st.cursors[name] = newest.isoformat()
 
         for (key, event), recs in groups.items():
@@ -175,8 +181,10 @@ class Tracker:
                 self.pilot.soon(t, timedelta(minutes=3))  # Radarr/Sonarr may take another release by themselves
             if self.pilot and event in IMPORTED:
                 self.pilot.solved(f"wish:{t.key}")
+            running = bool(t.job)
             if name == "sonarr" and self._job_event(t, event, recs, now):
                 continue  # part of a running job: summed up when it is done
+            only = list(t.promised) if running and event == GRABBED and name == "sonarr" else None
             if self.pilot and event == FAILED:
                 continue  # replaced without bothering anybody
             if event == GRABBED:
@@ -189,15 +197,21 @@ class Tracker:
                             eta.append(line)
                         else:  # SABnzbd hasn't picked it up yet; announce the time on a later poll
                             t.pending_downloads.append([did, 0])
+                    if only is not None:
+                        t.pending_downloads = []
+                    if self.live is not None:  # the message shows size and finish time itself as soon as they are known
+                        t.pending_downloads = []
                     if eta:
                         msg += "\n" + eta[0]
-                    elif self.pilot and self.sab_queue and t.pending_downloads:
+                    elif self.pilot and self.sab_queue and t.pending_downloads and only is None:
                         continue  # one message, with the finish time (_check_pending)
             elif event in IMPORTED:
+                t.pending_downloads = []  # done before its start was announced: "fertig" says it all
                 t.completed = name == "radarr"
                 eps = self._episodes(recs)
                 self.store.finish(t, t.title + (f" ({eps})" if eps else ""))
-            await self._notify(t, msg, kind="start" if event == GRABBED else "problem" if event == FAILED else "done")
+            await self._notify(t, msg, kind="start" if event == GRABBED else "problem" if event == FAILED else "done",
+                               only=only)
 
     def _job_event(self, t: Tracked, event: str, recs: list[dict], now: datetime) -> bool:
         """Series: the first grab starts a job (announced as usual), later grabs and imports only count.
@@ -212,7 +226,7 @@ class Tracker:
             job["grabbed"] = list(dict.fromkeys(job["grabbed"] + labels))
             job["last"] = now.isoformat()
             t.grabbed = True
-            return True
+            return not t.promised  # asked for again meanwhile: these chats still wait for "gestartet"
         if not job:
             return False
         job["last"] = now.isoformat()
@@ -232,7 +246,7 @@ class Tracker:
         queued = self.in_queue.get("sonarr")
         if queued is None:
             return  # queue unknown (Sonarr not reachable): don't guess
-        for t in self.store.state.tracked.values():
+        for t in list(self.store.state.tracked.values()):  # a new wish may come in while we send
             job = t.job
             if not job or t.service != "sonarr" or t.arr_id in queued or t.direct or now - _parse(job["last"]) < self.JOB_QUIET:
                 continue
@@ -335,7 +349,7 @@ class Tracker:
         if self.no_release <= timedelta(0):
             return  # NO_RELEASE_NOTICE_MINUTES = 0: never send this notice
         now = utcnow()
-        for t in self.store.state.tracked.values():
+        for t in list(self.store.state.tracked.values()):  # a new wish may come in while we send
             if t.grabbed or t.completed or t.no_release_notified or t.key in self.store.state.paused:
                 continue
             if now - _parse(t.added_at) >= self.no_release:
@@ -385,6 +399,8 @@ class Tracker:
         st = self.store.state
         now = utcnow()
         for key, t in list(st.tracked.items()):
+            if self.pilot and not t.grabbed and not t.completed:
+                continue  # still wanted ("ich lade es, sobald es da ist"): never forgotten silently
             if (t.service == "radarr" and t.completed) or now - _parse(t.last_activity) > self.track_for:
                 del st.tracked[key]
         cutoff = now - timedelta(days=7)
@@ -425,14 +441,20 @@ class Tracker:
                 log.exception("Nachricht an %s fehlgeschlagen", chat)
 
     async def _notify(self, t: Tracked, text: str, buttons: list[tuple[str, str]] | None = None,
-                      kind: str = "info") -> None:
-        """kind: start | done | problem | nothing (each chat can switch them off) | info (always)."""
-        for chat_id in t.chat_ids:
+                      kind: str = "info", only: list[int] | None = None) -> None:
+        """kind: start | done | problem | nothing (each chat can switch them off) | info (always).
+        only: just these chats. Whoever was promised an answer has it now."""
+        for chat_id in list(t.chat_ids if only is None else only):
+            if chat_id in t.promised:
+                t.promised.remove(chat_id)
             if not notify.wants(self.store, chat_id, kind) or self.muted(chat_id, text):
                 continue
-            mine = buttons if not buttons or self.is_admin(chat_id) else                 [b for b in buttons if b[1].startswith(self.USER_BUTTONS)]
+            mine = buttons if not buttons or self.is_admin(chat_id) else \
+                [b for b in buttons if b[1].startswith(self.USER_BUTTONS)]
             try:
-                if mine:
+                if kind == "start" and self.live is not None:
+                    await self.live(t, chat_id, text)
+                elif mine:
                     await self.send(chat_id, text, mine)
                 else:
                     await self.send(chat_id, text)

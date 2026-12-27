@@ -252,7 +252,8 @@ async def run_fix(sonarr: Any, plan: FixPlan, only_missing: bool) -> str:
         out.append(f"🗑 {len(old_files)} Dateien in anderer Sprache entfernt.")
     if failed:
         out.append("❌ Nicht geklappt: " + "; ".join(failed[:3]))
-    out.append("Ich melde mich, wenn sie fertig sind.")
+    if started:
+        out.append("Ich melde mich, wenn sie fertig sind.")
     return "\n".join(out)
 
 

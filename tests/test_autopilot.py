@@ -42,7 +42,7 @@ class World:
         self.profile = {"id": 1, "name": "1080p", "items": [
             {"quality": {"resolution": r}, "allowed": True} for r in (720, 1080)]}
         self.grabbed, self.commands, self.deleted, self.added, self.queries = [], [], [], [], []
-        self.nzbs, self.sab_history, self.grab_ok = {}, [], True
+        self.nzbs, self.sab_history, self.grab_ok, self.slots = {}, [], True, []
 
     def arr(self, req):
         p, m = req.url.path.removeprefix("/api/v3"), req.method
@@ -69,7 +69,7 @@ class World:
             return httpx.Response(200, json={"status": True, "nzo_ids": [f"nzo{len(self.added)}"]})
         if form["mode"] == "history":
             return httpx.Response(200, json={"history": {"slots": self.sab_history}})
-        return httpx.Response(200, json={"queue": {"slots": []}})
+        return httpx.Response(200, json={"queue": {"slots": self.slots, "kbpersec": "20480"}})
 
     def indexer(self, req):
         q = dict(req.url.params)
@@ -390,3 +390,28 @@ def test_book_is_loaded_directly_when_chaptarr_finds_nothing(tmp_path):
     asyncio.run(tools.book_pilot())
     assert w.added[0]["cat"] == "books" and w.added[0]["nzbname"] == "Frank Schätzing - Der Schwarm EPUB"
     assert p.nzo == "nzo1" and tools._follow()[0] == {11: "nzo1"}
+
+
+def test_check_warns_when_the_indexer_gives_nothing_usable():
+    item = ('<item><title>Matrix.1999.German.1080p</title><link>https://ix/1</link>'
+            '<attr name="password" value="{}"/></item>')
+
+    def text(body):
+        ix = newznab.Newznab("https://ix", "k", httpx.MockTransport(
+            lambda r: httpx.Response(200, text=f"<rss><channel>{body}</channel></rss>")))
+        return asyncio.run(ix.caps())
+
+    assert text(item.format(0)).endswith("✅") and "per ID 1 Treffer" in text(item.format(0))
+    assert "⚠️" in text("")
+    assert "+1 mit Passwort" in text(item.format(1)) and "✅" not in text(item.format(1))
+
+
+def test_unreachable_root_folder_is_not_used():
+    from arrbot.arr import Sonarr
+    from arrbot.config import ArrConfig
+    svc = Sonarr(ArrConfig(url="http://s", api_key="k"))
+
+    async def req(*a, **k):
+        return [{"path": "/alt", "accessible": False}, {"path": "/tv", "accessible": True}]
+    svc._req = req
+    assert asyncio.run(svc.root_folder()) == "/tv"

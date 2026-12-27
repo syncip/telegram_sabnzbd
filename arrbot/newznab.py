@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 DAILY_MAX = 200  # own cap per day, below what indexers usually allow
 LIMIT_PAUSE = 6 * 3600.0  # the indexer says "limit reached": leave it alone this long
-MAX_NAMES = 3  # titles tried as text search
+MAX_NAMES = 5  # titles tried as text search (German, English, original, then other known names)
 
 RES = re.compile(r"\b(2160|1080|720|576|480)[pi]\b|\b(4k|uhd)\b", re.I)
 GERMAN = re.compile(r"\b(german|deutsch)\b", re.I)
@@ -192,6 +192,7 @@ class Newznab:
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(30.0), transport=transport, follow_redirects=True)
         self.blocked_until = 0.0
         self._day, self._used = "", 0
+        self.skipped = 0  # results of the last query that were not usable (password, no link)
 
     async def close(self) -> None:
         await self._http.aclose()
@@ -224,7 +225,10 @@ class Newznab:
             if code.startswith("5") or "limit" in text.lower():
                 self.blocked_until = time.time() + LIMIT_PAUSE
             raise IndexerError(f"Indexer: {text[:120]} ({code})")
-        return [n for n in map(self._item, root.iter("item")) if n is not None]
+        items = list(root.iter("item"))
+        found = [n for n in map(self._item, items) if n is not None]
+        self.skipped = len(items) - len(found)
+        return found
 
     @staticmethod
     def _item(it: ET.Element) -> Nzb | None:
@@ -241,8 +245,14 @@ class Newznab:
                    [int(v) for k, v in attrs if k == "category" and v.isdigit()])
 
     async def caps(self) -> str:
-        """For /check: a cheap search shows that address and key are right."""
-        return f"Suche geht ({len(await self._get(t='search', q='german', limit=5))} Treffer)"
+        """For /check: two searches that every indexer must answer (Matrix by id and by name)."""
+        parts, usable = [], 0
+        for label, q in (("per ID", {"t": "movie", "imdbid": "0133093"}), ("per Name", {"t": "search", "q": "matrix 1999"})):
+            n = len(await self._get(**q))
+            usable += n
+            parts.append(f"{label} {n} Treffer" + (f" (+{self.skipped} mit Passwort oder ohne Link)" if self.skipped else ""))
+        text = "Test mit „Matrix“: " + ", ".join(parts)
+        return f"{text} ✅" if usable else f"⚠️ {text}. Der Key wird angenommen, aber der Bot kann so nichts laden"
 
     async def _collect(self, queries: list[dict], lo: int, hi: int, enough: Any) -> list[Nzb]:
         """Run the queries one after the other until `enough` likes a result. Raises only if all failed."""
@@ -273,11 +283,14 @@ class Newznab:
         return await self._collect(q, 2000, 3000, enough)
 
     async def series(self, names: list[str], tvdb: int | None, season: int, episode: int | None,
-                     enough: Any) -> list[Nzb]:
+                     enough: Any, german: bool = False) -> list[Nzb]:
+        """german: at last also "<title> german" without a season, for releases with an unusual season name."""
         ep = {"ep": episode} if episode is not None else {}
         q: list[dict] = [{"t": "tvsearch", "tvdbid": tvdb, "season": season, **ep}] if tvdb else []
         label = f"s{season:02d}" + (f"e{episode:02d}" if episode is not None else "")
         q += [{"t": "search", "q": " ".join(tokens(n)) + f" {label}"} for n in names[:MAX_NAMES]]
+        if german and names and episode is None:
+            q.append({"t": "search", "q": " ".join(tokens(names[0])) + " german"})
         return await self._collect(q, 5000, 6000, enough)
 
     async def book(self, title: str, author: str, enough: Any) -> list[Nzb]:

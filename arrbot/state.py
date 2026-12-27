@@ -43,6 +43,10 @@ class Tracked:
     tried: list = field(default_factory=list)
     drops: int = 0
     direct: list = field(default_factory=list)
+    # "Ich melde mich …" was said to these chats and is still open: every wish ends in a message (tracker._notify)
+    promised: list = field(default_factory=list)
+    # Series: seasons asked for by number; the autopilot checks once that Sonarr really watches their episodes
+    want: list = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -68,6 +72,10 @@ class State:
     # Wishes that could not be added because Radarr/Sonarr were down: {"cand", "monitor", "seasons", "profile",
     # "chat_id", "at"} – added as soon as they answer again
     waiting: list[dict] = field(default_factory=list)
+    # Messages with a progress bar that still fill up (live.py)
+    live: list[dict] = field(default_factory=list)
+    # Newest history ids per service: after a restart nothing is announced twice
+    seen: dict[str, list[int]] = field(default_factory=dict)
 
 
 class Store:
@@ -93,6 +101,8 @@ class Store:
                 muted=raw.get("muted", {}),
                 notify=raw.get("notify", {}),
                 waiting=raw.get("waiting", []),
+                live=raw.get("live", []),
+                seen=raw.get("seen", {}),
             )
         except (ValueError, TypeError) as e:
             log.error("state.json unlesbar (%s), starte leer", e)
@@ -109,6 +119,8 @@ class Store:
             "muted": self.state.muted,
             "notify": self.state.notify,
             "waiting": self.state.waiting,
+            "live": self.state.live,
+            "seen": self.state.seen,
         }
         try:
             fd, tmp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
@@ -125,7 +137,9 @@ class Store:
                 )
             self.writable = False
 
-    def track(self, service: str, arr_id: int, title: str, chat_id: int) -> Tracked:
+    def track(self, service: str, arr_id: int, title: str, chat_id: int, promise: bool = True,
+              seasons: list[int] | None = None) -> Tracked:
+        """promise: the chat was told to hear back (download started, or nothing found)."""
         now = utcnow().isoformat()
         key = f"{service}:{arr_id}"
         t = self.state.tracked.get(key)
@@ -141,6 +155,10 @@ class Store:
         else:
             t = Tracked(service, arr_id, title, [chat_id], now, now)
             self.state.tracked[key] = t
+        if promise and chat_id not in t.promised:
+            t.promised.append(chat_id)
+        if seasons:
+            t.want = sorted(set(t.want) | set(seasons))
         self.save()
         return t
 
@@ -153,7 +171,7 @@ class Store:
             except Exception:  # noqa: BLE001 - a profile must never break the tracker
                 log.exception("Profil bei 'fertig' nicht aktualisiert")
         self.state.finished.append(
-            {"title": title, "service": t.service, "chat_ids": list(t.chat_ids), "at": utcnow().isoformat()}
+            {"title": title, "service": t.service, "key": t.key, "chat_ids": list(t.chat_ids), "at": utcnow().isoformat()}
         )
         del self.state.finished[:-FINISHED_KEEP]
 

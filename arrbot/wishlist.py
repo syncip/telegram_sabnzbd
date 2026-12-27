@@ -104,6 +104,7 @@ async def check(tools: Any, store: WishStore, today: date | None = None) -> list
     """Daily: wishes that got a date are added. Returns (user, message) pairs."""
     from .arr import ArrError
     from .tools import Candidate, Flow, Held
+    from .tooltypes import promise
 
     today = today or date.today()
     out: list[tuple[int, str]] = []
@@ -127,7 +128,7 @@ async def check(tools: Any, store: WishStore, today: date | None = None) -> list
         date_text = f"{what} {when:%d.%m.%Y}" if when > today else f"{what} seit {when:%d.%m.%Y}"
         try:
             await tools._add(flow)
-            msg = f"📅 {w.title} hat jetzt einen Termin ({date_text}). Ich habe es hinzugefügt und melde mich zum Download."
+            msg = f"📅 {w.title} hat jetzt einen Termin ({date_text}). Ich habe es hinzugefügt. {promise(tools.store, w.user_id)}"
         except Held:
             msg = f"📅 {w.title} hat jetzt einen Termin ({date_text}). Der Wunsch wartet auf die Freigabe durch den Admin."
         except ArrError as e:

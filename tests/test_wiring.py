@@ -26,9 +26,14 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         sent.append((chat_id, text, kw.get("reply_markup")))
         return SimpleNamespace(message_id=len(sent))
 
+    async def edit_message_text(self, text, chat_id, message_id, **kw):
+        edited.append((chat_id, message_id, text))
+
     async def nop(self, *a, **kw):
         return True
 
+    edited = []
+    monkeypatch.setattr(ExtBot, "edit_message_text", edit_message_text)
     monkeypatch.setattr(ExtBot, "send_message", send_message)
     monkeypatch.setattr(ExtBot, "set_my_commands", nop)
     for name in ("Radarr", "Sonarr"):
@@ -67,6 +72,7 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         await step()
         await step()
         assert [c for c, _, _ in sent] == [USER] and "gerade nur auf Englisch" in sent[0][1]
+        assert store.state.tracked["radarr:7"].promised == []
         labels = [b.text for row in sent[0][2].inline_keyboard for b in row]
         assert labels == ["⬇️ Auf Englisch laden", "👍 Okay"]  # deleting is for admins
 
@@ -74,6 +80,21 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         w.nzbs = {"search": [("Welle.Die.Gansel.German.1080p-A", "a", 9 * 2**30, 2040)]}
         await step()
         assert len(w.added) == 1 and "Download gestartet" in sent[-1][1] and len(sent) == 2
+
+        # its message has a bar that fills up, and so has /downloads
+        w.slots = [{"nzo_id": "nzo1", "status": "Downloading", "percentage": "30", "mb": "9000", "mbleft": "6300",
+                    "timeleft": "0:05:00", "index": 0}]
+        await jobs["fortschritt"].callback(None)
+        assert edited[-1][:2] == (USER, 2) and "🟩🟩🟩⬜" in edited[-1][2] and "30 %" in edited[-1][2]
+        cmds = [h for g in app.handlers.values() for h in g]
+        show = next(h for h in cmds if "downloads" in getattr(h, "commands", ()))
+        await show.callback(SimpleNamespace(effective_chat=SimpleNamespace(id=USER),
+                                            effective_user=SimpleNamespace(id=USER)), None)
+        assert "Die Welle" in sent[-1][1] and "30 %" in sent[-1][1] and "läuft von selbst weiter" in sent[-1][1]
+        w.slots[0].update(percentage="80", mbleft="1800")
+        await jobs["fortschritt"].callback(None)
+        assert {e[1] for e in edited if "80 %" in e[2]} == {2, 3}
+        sent.pop()
 
         # done searching, nothing loaded: the wish is due at once
         await pilot.radarr.on_search_done(USER, "MoviesSearch", {"movieIds": [7]},

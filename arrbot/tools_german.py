@@ -150,7 +150,8 @@ class GermanTools:
                 await self._added(flow.chat_id, f"🗑 {title}: {len(plan.episodes)} Folgen gelöscht")
         except ArrError as e:
             return Step(f"❌ Hat nicht geklappt: {e}", done=True)
-        self.store.track("sonarr", plan.series_id, title, flow.chat_id)  # report the new downloads
+        if value != "drop":  # report the new downloads (only deleted: nothing will come)
+            self.store.track("sonarr", plan.series_id, title, flow.chat_id)
         return Step(text, done=True)
 
     async def _german_titles(self, kind: str, tmdb_ids: list[int | None]) -> dict[int, str]:

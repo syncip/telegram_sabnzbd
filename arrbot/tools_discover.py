@@ -15,7 +15,7 @@ from . import plex, profiles, recommend, sitewatch, together, urlinfo, wishlist
 from .arr import ArrError
 from .tmdb import TmdbError
 from .tooltypes import (Candidate, Final, Flow, Held, MAX_SUGGESTIONS, MAX_TOP, MONTHS, NO_TMDB, Offer, Step,
-                        View, asked_count, too_many)
+                        View, asked_count, promise, too_many)
 
 log = logging.getLogger(__name__)
 
@@ -641,7 +641,8 @@ class DiscoverTools:
                 lines.append(f"{i}. ⏳ {name} – wartet auf Freigabe")
             except ArrError as e:
                 lines.append(f"{i}. ❌ {name} – {e}")
-        lines.append("\nQualität: Standardprofil. Ich melde mich, wenn Downloads starten.")
+        if any(" ✅ " in x for x in lines):
+            lines.append("\nQualität: Standardprofil. " + promise(self.store, chat_id, many=True))
         return Final("\n".join(lines))
 
     async def _t_film_series(self, chat_id: int, name: str, download: bool = False) -> Final:
@@ -740,8 +741,8 @@ class DiscoverTools:
                     out.append(f"🔎 {label} – Suche gestartet")
             except ArrError as e:
                 out.append(f"❌ Suche ging nicht: {e}")
-        if out:
-            out.append("\nIch melde mich, wenn Downloads starten – oder sage, warum nichts geladen wurde.")
+        if any(x.startswith(("✅", "🔎")) for x in out):
+            out.append("\n" + promise(self.store, chat_id, many=True))
         return out or ["👍"]
 
     async def _library_ids(self, kinds: list[str]) -> dict:

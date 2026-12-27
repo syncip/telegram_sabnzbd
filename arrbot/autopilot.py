@@ -5,7 +5,9 @@ Radarr/Sonarr/Chaptarr search first. Loaded nothing (or a download failed)? Then
      better than none. Never above the profile's resolution, never cinema recordings, never another language.
   2. the indexer directly (newznab.py) by id and all known titles; the NZB goes to SABnzbd in the category of
      Radarr/Sonarr/Chaptarr, which import it as usual.
-  3. nothing: tell the requester once, try again later (RETRY), more and more rarely.
+  3. nothing: tell the requester once (with what was tried), try again later (RETRY), more and more rarely.
+Whoever was told "ich melde mich" (Tracked.promised) gets an answer in every case, also "läuft schon", "ist schon da"
+or "Sonarr antwortet nicht" (`_keep_word`).
 Stuck imports are imported by hand (`heal`), broken downloads blocklisted and replaced. Only what the bot
 cannot solve goes to the admins' daily overview (`problem`).
 """
@@ -31,9 +33,13 @@ log = logging.getLogger(__name__)
 
 FIRST = timedelta(minutes=10)  # if nobody reports the search as done
 RETRY = [30, 120, 360, 720, 1440]  # minutes until the next try; the last one repeats
+OLD_TRIES, OLD_RETRY = 30, 3 * 1440  # a wish nobody has for weeks: every three days is enough
 ERROR_RETRY = timedelta(minutes=15)
+GRACE = timedelta(minutes=3)  # a download that just started is announced by the tracker, not here
+PART_AFTER = timedelta(days=3)  # episodes out for so long and still not found: say so, even if others came
 PER_ROUND = 3  # wishes per round, SEASONS per wish: indexers have daily limits
 SEASONS = 3
+OTHER_NAMES = 2  # further known titles asked directly
 EPISODE_QUERIES = 6  # single episodes asked directly per season
 GRAB_TRIES = 3
 STUCK_FOR = timedelta(minutes=5)  # an import may take a moment
@@ -92,6 +98,9 @@ class Result:
     releases: list[dict] = field(default_factory=list)  # what Radarr/Sonarr know (only other languages?)
     seasons: list[int] = field(default_factory=list)
     note: str = ""
+    names: list[str] = field(default_factory=list)  # titles the indexer was asked for directly
+    missing: list[str] = field(default_factory=list)  # ["S01E03", …] still missing
+    part: bool = False  # the rest of the wish was found
 
 
 def size_ok(size: int, res: int, kind: str, parts: int = 1, max_gb: float | None = None) -> bool:
@@ -146,6 +155,7 @@ class Autopilot:
         # Set by the bot
         self.tell: Callable[[Tracked, str, str], Awaitable[None]] | None = None  # (wish, text, kind)
         self.nothing: Callable[[Tracked, Result], Awaitable[None]] | None = None
+        self.answer: Callable[[Tracked, str, str], Awaitable[None]] | None = None  # to the promised chats only
         self.problem: Callable[[str, str], None] = lambda _k, _t: None
         self.solved: Callable[[str], None] = lambda _k: None
         self.judge: Callable[[int, str], Awaitable[str]] | None = None  # (chat, question) -> the AI's answer
@@ -157,6 +167,8 @@ class Autopilot:
         self._cats: dict[str, str] = {}
         self._errors: dict[str, int] = {}
         self._running = False
+        self._asked: dict[str, list[str]] = {}
+        self._rels: dict[str, list[dict]] = {}
 
     def _svc(self, t: Tracked) -> Any:
         return self.radarr if t.service == "radarr" else self.sonarr
@@ -202,6 +214,11 @@ class Autopilot:
             self._errors.pop(t.key, None)
         except ArrError as e:
             log.info("Autopilot %s: %s", t.title, e)
+            if e.gone:  # deleted in Radarr/Sonarr: nothing to wait for any more
+                await self._answer(t, f"ℹ️ {t.title} ist nicht mehr in {self._svc(t).kind} – ich suche es nicht weiter.",
+                                   "nothing")
+                self.store.forget(t.key)
+                return Result("complete", note="gelöscht")
             r = Result("error", note=str(e))
         except Exception as e:  # noqa: BLE001 - one odd title must not stop the others
             log.exception("Autopilot %s", t.title)
@@ -223,13 +240,40 @@ class Autopilot:
         elif r.status in ("running", "grabbed"):
             t.next_try = _iso(timedelta(hours=1))
         else:
-            t.next_try = _iso(timedelta(minutes=RETRY[min(t.tries, len(RETRY) - 1)]))
+            t.next_try = _iso(timedelta(minutes=RETRY[min(t.tries, len(RETRY) - 1)] if t.tries < OLD_TRIES else OLD_RETRY))
             t.tries += 1
-            if not t.no_release_notified and not t.grabbed and self.no_release:
+            r.names = self._asked.pop(t.key, [])
+            r.part = t.grabbed
+            if not t.no_release_notified and (not t.grabbed or r.missing) and self.no_release:
                 t.no_release_notified = True  # told once; later tries are silent
                 if self.nothing:
                     await self.nothing(t, r)
+                t.promised = []
+        await self._keep_word(t, r)
         return r
+
+    async def _answer(self, t: Tracked, text: str, kind: str) -> None:
+        """Only to the chats that still wait for "ich melde mich"."""
+        if t.promised and self.answer:
+            await self.answer(t, text, kind)
+        t.promised = []
+
+    async def _keep_word(self, t: Tracked, r: Result) -> None:
+        """Nothing was started here, but somebody waits for news: say what is going on instead of keeping quiet."""
+        if not t.promised:
+            return
+        if r.status == "running":
+            if utcnow() - _at(t.added_at) < GRACE:
+                t.next_try = _iso(GRACE)  # just started? then the tracker says so within the next minutes
+            else:
+                await self._answer(t, f"⬇️ {t.title} lädt schon.", "start")
+        elif r.status == "complete":
+            what = {"nicht überwacht": f"👁 {t.title} ist in {self._svc(t).kind} nicht überwacht, darum lädt nichts. "
+                                       "Sag „such nochmal“, dann schalte ich es ein."}
+            await self._answer(t, what.get(r.note, f"👍 {t.title}: Es fehlt nichts, was schon erschienen ist."), "done")
+        elif r.status == "error" and self._errors.get(t.key, 0) == 2:  # not at the first hiccup
+            await self._answer(t, f"⏳ {t.title}: {self._svc(t).kind} oder die Indexer antworten gerade nicht richtig. "
+                                  "Ich versuche es weiter.", "nothing")
 
     # ---- movies -------------------------------------------------------------------------------------
     async def _wants(self, svc: Any, item: dict) -> tuple[int, bool]:
@@ -247,7 +291,10 @@ class Autopilot:
                 log.info("Deutscher Titel: %s", e)
         main = [x for x in (de, item.get("title"), item.get("originalTitle")) if x]
         search = list({" ".join(newznab.tokens(x)): x for x in reversed(main) if newznab.tokens(x)}.values())[::-1]
-        return search, main + [a["title"] for a in item.get("alternateTitles") or [] if a.get("title")]
+        known = main + [a["title"] for a in item.get("alternateTitles") or [] if a.get("title")]
+        have = {" ".join(newznab.tokens(x)) for x in search}
+        other = {k: x for x in known if (k := " ".join(newznab.tokens(x))) and k not in have}
+        return search + list(other.values())[:OTHER_NAMES], known
 
     async def _movie(self, t: Tracked) -> Result:
         movie = await self.radarr.get(t.arr_id)
@@ -292,6 +339,7 @@ class Autopilot:
         def good(n: Nzb) -> bool:
             return newznab.match_movie(n.title, known, year) and pick(n) is not None
 
+        self._asked[t.key] = names
         try:
             found = await self.indexer.movie(names, year, movie.get("imdbId"), good)
         except IndexerError as e:
@@ -330,7 +378,11 @@ class Autopilot:
         if not series.get("monitored", True):
             return Result("complete", note="nicht überwacht")
         now = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-        aired = [e for e in await self.sonarr.episodes(t.arr_id)
+        every = await self.sonarr.episodes(t.arr_id)
+        if not every:
+            return Result("error", note="Sonarr hat noch keine Folgen geladen")
+        await self._watch_wanted(t, every)
+        aired = [e for e in every
                  if e.get("seasonNumber", 0) > 0 and e.get("airDateUtc") and e["airDateUtc"] <= now]
         queued = {q.get("episodeId") for q in await self.sonarr.queue() if q.get("seriesId") == t.arr_id}
         coming = {x for d in t.direct for x in d.get("ids") or []}
@@ -338,6 +390,10 @@ class Autopilot:
         need = [e for e in missing if e["id"] not in queued | coming]
         if not need:
             self._left.pop(t.key, None)
+            if not aired and not missing:
+                first = min((e["airDateUtc"][:10] for e in every
+                             if e.get("seasonNumber", 0) > 0 and e.get("airDateUtc")), default="")
+                return Result("early", note=first)
             return Result("running" if missing else "complete")
         have = {e["seasonNumber"] for e in need}
         todo = [s for s in self._left.get(t.key, sorted(have)) if s in have]
@@ -347,15 +403,32 @@ class Autopilot:
             r, n = await self._season(t, series, season, [e for e in need if e["seasonNumber"] == season],
                                       sum(1 for e in aired if e["seasonNumber"] == season), cap, german)
             rels += r
+            self._rels[t.key] = (self._rels.get(t.key, []) + r)[-600:]
             self._found[t.key] = self._found.get(t.key, 0) + n
         if todo[SEASONS:]:
             self._left[t.key] = todo[SEASONS:]
             return Result("more")
         self._left.pop(t.key, None)
-        n = self._found.pop(t.key, 0)
+        n, rels = self._found.pop(t.key, 0), self._rels.pop(t.key, rels)
         if n:
             return Result("grabbed", n)
-        return Result("nothing", releases=rels, seasons=sorted(have), note=f"{len(need)} Folgen fehlen, {len(rels)} Releases")
+        old = (utcnow() - PART_AFTER).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return Result("nothing", releases=rels, seasons=sorted(have), note=f"{len(need)} Folgen fehlen, {len(rels)} Releases",
+                      missing=[_ep(e) for e in need if e["airDateUtc"] <= old])
+
+    async def _watch_wanted(self, t: Tracked, every: list[dict]) -> None:
+        """Asked for by number, but Sonarr does not watch the episodes (setting them right after adding failed):
+        it would never load them and nobody would hear why. Checked once per wish."""
+        if not t.want:
+            return
+        off = [e for e in every if e.get("seasonNumber") in t.want and not e.get("monitored") and not e.get("hasFile")]
+        if off:
+            log.info("Autopilot %s: %d Folgen waren nicht überwacht", t.title, len(off))
+            await self.sonarr.set_seasons_monitored(t.arr_id, t.want)
+            await self.sonarr.set_episodes_monitored([e["id"] for e in off], True)
+            for e in off:
+                e["monitored"] = True
+        t.want = []
 
     @staticmethod
     def choose(picks: list[Pick], need: set[int], aired: int) -> list[Pick]:
@@ -413,14 +486,16 @@ class Autopilot:
             return pick(n, newznab.match_series(n.title, known)) is not None
 
         found: list[Nzb] = []
+        self._asked[t.key] = names
         try:
-            found += await self.indexer.series(names, series.get("tvdbId"), season, None, good)
+            found += await self.indexer.series(names, series.get("tvdbId"), season, None, good, german)
             for n in found:
                 if p := pick(n, newznab.match_series(n.title, known)):
                     out[p.guid] = p
             packed = any(p.pack for p in out.values()) and whole
             still = [] if packed else sorted(left - {x for p in out.values() for x in p.episodes})
-            for ep in still[:EPISODE_QUERIES]:
+            at = t.tries * EPISODE_QUERIES % len(still) if still else 0  # every try asks for the next ones
+            for ep in (still[at:] + still[:at])[:EPISODE_QUERIES]:
                 more = await self.indexer.series(names[:2], series.get("tvdbId"), season, ep, good)
                 found += more
                 for n in more:
@@ -449,9 +524,13 @@ class Autopilot:
                     return 1  # Radarr/Sonarr write it into their history, the tracker announces it
                 except ArrError as e:
                     log.info("%s nicht geladen: %s", p.title, e)
+                    if e.temporary:  # not the release's fault: it may be taken next time
+                        t.tried.remove(p.guid)
                     continue
             nzo = await self._to_sab(self._svc(t), p.nzb, newznab.clean_name(name, p.title))
             if not nzo:
+                if nzo is None:
+                    t.tried.remove(p.guid)
                 continue
             now = utcnow().isoformat()
             t.direct.append({"nzo": nzo, "title": p.title, "at": now, "ids": [e["id"] for e in eps or []]})
@@ -479,6 +558,7 @@ class Autopilot:
         return self._cats.get(svc.kind)
 
     async def _to_sab(self, svc: Any, nzb: Nzb | None, name: str) -> str | None:
+        """The job id; "" if SABnzbd refuses this one; None if it could not be asked at all."""
         if nzb is None or self.sab is None:
             return None
         try:
@@ -490,7 +570,7 @@ class Autopilot:
             return await self.sab.add_url(nzb.url, name, cat)
         except (ArrError, SabError) as e:
             log.info("Direkt laden: %s", e)
-            return None
+            return "" if isinstance(e, SabError) and "nicht erreichbar" not in str(e) else None
 
     async def _watch_direct(self) -> None:
         """Direct downloads: failed ones are replaced at once, finished ones must get imported."""
@@ -519,6 +599,7 @@ class Autopilot:
                         t.direct.remove(d)
                     elif now - _at(done) > DIRECT_IMPORT:
                         t.direct.remove(d)
+                        await self._stuck_note(t)
                         self.problem(f"wish:{t.key}", f"{t.title} ist geladen, wurde aber von {self._svc(t).kind} nicht "
                                                       f"importiert: {d['title']}")
                 elif status is None and now - _at(d["at"]) > timedelta(minutes=30):
@@ -555,8 +636,18 @@ class Autopilot:
                 t.grabbed = False
                 self.soon(t, timedelta(minutes=2))
             elif what in ("drop", "setup"):
+                await self._stuck_note(t)
                 self.problem(f"wish:{t.key}", f"{t.title}: {svc.kind} kann den Download nicht importieren – "
                                               + ("; ".join(reasons(recs))[:250] or "ohne Grund"))
+
+    async def _stuck_note(self, t: Tracked) -> None:
+        """Loaded, but it does not get into the library and the bot cannot fix it: do not leave the user waiting."""
+        seen = self.store.state.queue_notified
+        if f"told|{t.key}" in seen or not self.tell:
+            return
+        seen[f"told|{t.key}"] = utcnow().isoformat()
+        await self.tell(t, f"⚠️ {t.title} ist geladen, lässt sich aber gerade nicht in die Mediathek übernehmen. "
+                           "Der Admin weiß Bescheid.", "problem")
 
     def stuck_step(self, did: str, why: list[str]) -> str:
         """What to do now: "" (wait/leave) | import | drop | setup. Remembers what was tried per download."""

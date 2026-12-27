@@ -61,7 +61,7 @@ def test_rule_for_one_user_holds_before_adding(tmp_path):
 
     p, text = asyncio.run(tools.decide(asked[0].id, True))
     assert text.startswith("✅ Freigegeben") and len([c for c in fake.calls if c[:2] == ("POST", "/movie")]) == 2
-    assert told == [(2, "✅ Dune (2021): freigegeben und hinzugefügt.")]
+    assert told == [(2, "✅ Dune (2021): freigegeben und hinzugefügt. Ich melde mich, wenn der Download startet – oder wenn ich nichts finde.")]
     assert asyncio.run(tools.decide(asked[0].id, True)) == (None, "Schon erledigt.")
 
 
@@ -95,7 +95,7 @@ def test_size_rule_holds_big_download_unmonitored(tmp_path):
 
     asyncio.run(tools.decide(p.id, True))
     assert [c[3] for c in fake.calls if c[:2] == ("POST", "/release")] == [{"guid": "g1", "indexerId": 1}]
-    assert told[-1] == (2, "✅ Dune (2021): freigegeben, der Download startet.")
+    assert told[-1] == (2, "✅ Dune (2021): freigegeben. Ich melde mich, wenn der Download startet – oder wenn ich nichts finde.")
 
 
 def test_admin_never_waits_and_reject_removes(tmp_path):

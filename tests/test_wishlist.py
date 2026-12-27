@@ -34,8 +34,8 @@ def test_no_date_yet_is_kept_then_added_when_a_date_appears(tmp_path):
 
     item["inCinemas"] = "2029-12-21T00:00:00Z"
     out = asyncio.run(wishlist.check(tools, tools.wishes, TODAY))
-    assert out == [(2, "📅 Avatar 4 (2029) hat jetzt einen Termin (Kino 21.12.2029). Ich habe es hinzugefügt "
-                       "und melde mich zum Download.")]
+    assert out == [(2, "📅 Avatar 4 (2029) hat jetzt einen Termin (Kino 21.12.2029). Ich habe es hinzugefügt. "
+                       "Ich melde mich, wenn der Download startet – oder wenn ich nichts finde.")]
     assert [c for c in fake.calls if c[:2] == ("POST", "/movie")] and tools.wishes.wishes() == []
 
 

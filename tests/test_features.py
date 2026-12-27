@@ -146,7 +146,7 @@ def test_downloads_view_with_progress_bar_and_owner_filter(tmp_path):
 
     mine = downloads.render(snap, 42, False, str, TZ)
     assert "Deine Downloads" in mine and "Dune: Part Two" in mine and "Severance" not in mine
-    assert f"<code>{downloads.bar(62)}</code> 62 %" in mine and "⚡ 12,5 MB/s" in mine
+    assert "🟩" * 6 + "⬜" * 4 + " 62 %" in mine and "⚡ 12,5 MB/s" in mine
     assert "⏱ fertig ca." in mine and "✅ Fertig" in mine and "Dune (2021)" in mine
 
     everything = downloads.render(snap, 42, True, lambda uid: {99: "Anna"}.get(uid, str(uid)), TZ)

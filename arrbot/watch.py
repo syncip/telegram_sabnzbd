@@ -18,6 +18,7 @@ from . import manage
 from .arr import ArrError
 from .german import _air, file_check
 from .tmdb import TmdbError
+from .tooltypes import promise
 
 if TYPE_CHECKING:
     from .tools import ToolRunner
@@ -56,8 +57,8 @@ async def check_movie(tools: "ToolRunner", w: dict, today: date) -> Notice | Non
     if lib_id:
         await tools.radarr.search(lib_id)
         tools.store.track("radarr", lib_id, title, chat)
-        return Notice(chat, f"🇩🇪 {title} gibt es jetzt auf Deutsch ({since}). Ich habe die Suche gestartet und "
-                            "melde mich, wenn der Download läuft.", done=True)
+        return Notice(chat, f"🇩🇪 {title} gibt es jetzt auf Deutsch ({since}). Ich habe die Suche gestartet. "
+                            + promise(tools.store, chat), done=True)
     cand = await tools._candidate(chat, "movie", tmdb_id)
     tools._offer(chat, [cand], f"🇩🇪 {title} gibt es jetzt auf Deutsch ({since}). Hinzufügen?")
     return Notice(chat, "", outbox=True, done=True)
