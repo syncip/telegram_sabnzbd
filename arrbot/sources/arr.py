@@ -116,7 +116,11 @@ class _ArrBase:
 
     async def releases(self, **params: Any) -> list[dict]:
         """Interactive search on the indexers (slow, costs indexer API hits: use sparingly)."""
+        if self.on_list:
+            await self.on_list(self)  # counted for the indexers' daily limits
         return await self._req("GET", "/release", params=params, timeout=90.0) or []
+
+    on_list: Any = None  # set by the hub
 
     _item_path = ""  # "/movie" or "/series"
 

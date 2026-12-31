@@ -14,7 +14,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -39,7 +39,11 @@ hdr hdr10 dv complete read nfo readnfo german1080p edition us uk""".split())
 
 
 class IndexerError(Exception):
-    pass
+    limit = False  # the indexer said "limit reached"
+
+    def __init__(self, text: str, limit: bool = False):
+        super().__init__(text)
+        self.limit = limit
 
 
 @dataclass
@@ -49,6 +53,7 @@ class Nzb:
     url: str
     size: int = 0
     cats: list[int] = field(default_factory=list)
+    indexer: int = 0  # which one of ours it came from
 
     @property
     def tail(self) -> str:
@@ -193,38 +198,58 @@ class Newznab:
         self.blocked_until = 0.0
         self._day, self._used = "", 0
         self.skipped = 0  # results of the last query that were not usable (password, no link)
+        # Set by core/indexers.py: several indexers share limits, a cache and a count of every request
+        self.ask: Callable[[dict], Awaitable[bytes]] | None = None
+        self.free: Callable[[], bool] | None = None
 
     async def close(self) -> None:
         await self._http.aclose()
 
-    def available(self) -> bool:
+    def available(self, _kind: str | None = None) -> bool:
+        if self.free is not None:
+            return self.free()
         return time.time() >= self.blocked_until and (
             self._day != datetime.now().strftime("%Y-%m-%d") or self._used < DAILY_MAX)
 
     async def _get(self, **params: Any) -> list[Nzb]:
         if not self.available():
-            raise IndexerError("Tageslimit des Indexers erreicht")
+            raise IndexerError("Tageslimit des Indexers erreicht", True)
+        if self.ask is not None:
+            return self.parse(await self.ask({"extended": 1, **params}))
         today = datetime.now().strftime("%Y-%m-%d")
         if today != self._day:
             self._day, self._used = today, 0
         self._used += 1
         try:
-            r = await self._http.get(self.url, params={"extended": 1, **params, "apikey": self.api_key})
+            return self.parse(await self.raw({"extended": 1, **params}))
+        except IndexerError as e:
+            if e.limit:
+                self.blocked_until = time.time() + LIMIT_PAUSE
+            raise
+
+    async def raw(self, params: dict) -> bytes:
+        """One question to the indexer, the answer as it came. IndexerError if it refuses."""
+        try:
+            r = await self._http.get(self.url, params={**params, "apikey": self.api_key})
         except httpx.HTTPError as e:
             raise IndexerError(f"Indexer nicht erreichbar ({type(e).__name__})") from None  # no URL: it has the key
-        if r.status_code == 429:
-            self.blocked_until = time.time() + LIMIT_PAUSE
         if r.status_code >= 400:
-            raise IndexerError(f"Indexer antwortet mit HTTP {r.status_code}")
-        try:
-            root = ET.fromstring(r.content)
-        except ET.ParseError:
-            raise IndexerError("Indexer liefert kein XML (INDEXER_URL richtig?)") from None
+            raise IndexerError(f"Indexer antwortet mit HTTP {r.status_code}", r.status_code == 429)
+        root = self._root(r.content)
         if root.tag == "error":
             code, text = root.get("code") or "", root.get("description") or "?"
-            if code.startswith("5") or "limit" in text.lower():
-                self.blocked_until = time.time() + LIMIT_PAUSE
-            raise IndexerError(f"Indexer: {text[:120]} ({code})")
+            raise IndexerError(f"Indexer: {text[:120]} ({code})", code.startswith("5") or "limit" in text.lower())
+        return r.content
+
+    @staticmethod
+    def _root(content: bytes) -> ET.Element:
+        try:
+            return ET.fromstring(content)
+        except ET.ParseError:
+            raise IndexerError("Indexer liefert kein XML (Adresse richtig?)") from None
+
+    def parse(self, content: bytes) -> list[Nzb]:
+        root = self._root(content)
         items = list(root.iter("item"))
         found = [n for n in map(self._item, items) if n is not None]
         self.skipped = len(items) - len(found)

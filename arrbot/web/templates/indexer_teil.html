@@ -1,0 +1,9 @@
+{% import '_m.html' as m with context %}
+{% macro usage(c) %}{% if c.limit %}<div class="nowrap num" style="min-width:130px">{{ c.used|num }} von {{ c.limit|num }}</div>{{ m.bar(c.pct, 'thin full' if c.pct >= 90 else 'thin') }}{% else %}<span class="num">{{ c.used|num }}</span>, Limit unbekannt{% endif %}{% endmacro %}
+<section class="card flush">{% if rows %}<div class="scroll"><table><thead><tr><th>Indexer</th><th>Zustand</th><th>Suchen heute</th><th>Downloads heute</th><th>Wer hat gesucht</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><strong>{{ r.i.name }}</strong><br><span class="sub small">{{ r.source }}<br>{{ r.kinds }}</span></td>
+<td>{{ m.badge(r.state[0], r.state[1]) }}{% if r.state[2] %}<br><span class="sub small">{{ r.state[2] }}</span>{% endif %}</td>
+<td>{{ usage(r.s) }}{% if r.i.enabled and r.s.limit %}<span class="sub small">wir dürfen noch {{ r.left|num }}</span>{% endif %}</td><td>{{ usage(r.g) }}</td>
+<td class="small">{% for name, n in r.who %}<div class="nowrap">{{ name }}: <span class="num">{{ n }}</span></div>{% endfor %}{% if not r.s.others_known %}<span class="sub">Radarr und Sonarr: unbekannt</span>{% endif %}</td>
+<td class="right"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap"><button type="button" class="small-btn" hx-get="/indexer/{{ r.i.id }}" hx-target="#karte" hx-swap="innerHTML show:#karte:top">Bearbeiten</button><button type="button" class="small-btn" hx-post="/indexer/{{ r.i.id }}/schalten">{{ 'Ausschalten' if r.i.enabled else 'Einschalten' }}</button></div></td></tr>{% endfor %}
+</tbody></table></div><p class="sub small" style="padding:0 22px 18px">„Heute“ meint die letzten 24 Stunden, so zählen auch die Indexer.</p>{% else %}<p style="padding:22px">Noch kein Indexer eingetragen. Radarr und Sonarr suchen trotzdem mit ihren eigenen. Mit einem Eintrag hier kann die Medienzentrale einspringen, wenn die beiden nichts finden.</p>{% endif %}</section>

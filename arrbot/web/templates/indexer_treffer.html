@@ -1,0 +1,4 @@
+{% import '_m.html' as m with context %}
+<div class="stack">{% for n in notes %}<p class="b warn" style="white-space:normal">{{ n }}</p>{% endfor %}
+{% if rows %}<p class="sub">{{ total }} Treffer für „{{ text }}“</p><div class="scroll" style="margin:0 -22px"><table><thead><tr><th>Name</th><th>Art</th><th>Qualität</th><th>Größe</th><th>Indexer</th><th></th></tr></thead><tbody>{% for r in rows %}<tr><td style="overflow-wrap:anywhere;min-width:240px">{{ r.n.title }}</td><td>{{ {'movie':'Film','series':'Serie','book':'Buch'}.get(r.kind, '') }}</td><td class="nowrap">{{ res_label(r.res) }}{% if r.de %} {{ m.badge('deutsch', 'ok') }}{% endif %}</td><td class="nowrap num">{{ r.n.size|gb }}</td><td>{{ r.i.name }}</td><td class="right"><button type="button" class="small-btn" hx-post="/indexer-laden/{{ r.at }}" hx-disabled-elt="this">Laden</button></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p>Nichts gefunden für „{{ text }}“.</p>{% endif %}</div>

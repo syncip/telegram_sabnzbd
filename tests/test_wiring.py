@@ -40,7 +40,7 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         real = getattr(hub_mod, name)
         monkeypatch.setattr(hub_mod, name, lambda c, real=real: real(c, transport=T(w.arr)))
     monkeypatch.setattr(hub_mod, "SABnzbd", lambda u, k: SABnzbd(u, k, transport=T(w.sab)))
-    monkeypatch.setattr(hub_mod.newznab, "Newznab", lambda u, k: Newznab(u, k, transport=T(w.indexer)))
+    monkeypatch.setattr("arrbot.sources.newznab.Newznab", lambda u, k: Newznab(u, k, transport=T(w.indexer)))
 
     class LLM:
         name, model = "openai", "gpt-6-luna"
@@ -65,6 +65,7 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
 
         async def step():
             t.next_try = utcnow().isoformat()
+            hub.indexer._cache.clear()  # half an hour later
             await hub.clock.fire(jobs["autopilot"])
 
         # only English: the requester is asked once, the admin hears nothing

@@ -1,0 +1,1 @@
+<div class="card"><h2>Ergebnis</h2>{% for ok, text in out %}<p><span class="b {{ 'ok' if ok else 'bad' }}">{{ 'geht' if ok else 'Fehler' }}</span> {{ text }}</p>{% else %}<p>Kein Indexer ist gerade bereit.</p>{% endfor %}</div>

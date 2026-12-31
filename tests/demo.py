@@ -1,0 +1,83 @@
+"""The web page with an invented household, to click through: python -m tests.demo [port]. Login: martin or lena, password sehr-geheim."""
+
+import asyncio
+import logging
+import os
+import sys
+import tempfile
+from datetime import timedelta
+
+from arrbot import __main__ as main
+from arrbot.core.state import utcnow
+from arrbot.sources.plex import Account
+
+from .fakeworld import FakeAI, FakeWorld
+
+SETTINGS = {"RADARR_URL": "http://radarr", "RADARR_API_KEY": "k", "SONARR_URL": "http://sonarr", "SONARR_API_KEY": "k", "SABNZBD_URL": "http://sab",
+            "SABNZBD_API_KEY": "k", "TMDB_API_KEY": "t", "CHAPTARR_URL": "http://chaptarr", "CHAPTARR_API_KEY": "k", "PLEX_URL": "http://plex:32400",
+            "JELLYFIN_URL": "http://jelly", "JELLYFIN_API_KEY": "jf-key", "INDEXER_URL": "http://ix1", "INDEXER_API_KEY": "eins", "LLM_API_KEY": "k",
+            "UPDATE_REPO": "", "MONITOR_MINUTES": "0"}
+
+
+async def play(world):
+    """The household lives: downloads move on."""
+    pct = 0
+    while True:
+        await asyncio.sleep(4)
+        if world.slots:
+            pct = pct + 6 if pct < 100 else 0
+            world.step(min(pct, 100))
+
+
+def furnish(h, db, world):
+    """Users, wishes and one running download."""
+    admin = h.cfg.admin_id
+    h.users.touch_name(admin, "Martin")
+    for uid, name in ((2, "Lena"), (3, "Oma")):
+        h.users.set_role(uid, "user", name)
+    h.users.users[2].quality = 1080
+    h.users.set_limit(2, "filme_woche", 3)
+    h.users.set_limit(2, "staffeln_monat", 4)
+    for uid, login in ((admin, "martin"), (2, "lena")):
+        h.accounts.set_login(uid, login, "sehr-geheim")
+    for uid, tok in ((admin, "tok-admin"), (2, "tok-lena")):
+        h.plex_store.save(Account(uid, tok, f"plex{uid}", "http://plex:32400", tok, "maschine", "Regal", utcnow().isoformat()))
+    for title, uid, tries, minutes in (("Das letzte Stellwerk", 2, 3, 95), ("Rote Erde", admin, 8, 1500)):
+        t = h.store.track("radarr", world.ids[title], title, uid)
+        t.tries, t.next_try = tries, (utcnow() + timedelta(minutes=minutes)).isoformat()
+        db.event(t.key, "3 Versionen gefunden, keine passt: nur Englisch")
+    m = world.movies[world.ids["Nordlicht"]]
+    h.store.track("radarr", m["id"], "Nordlicht", 2)
+    world.start("radarr", m, "Nordlicht.2024.German.DL.1080p.WEB", size=9.2)
+    world.step(42)
+    db.message(admin, "Für „Rote Erde“ gibt es nur englische Versionen. Soll ich eine davon laden?",
+               [[("Ja, laden", "n:ok"), ("Weiter warten", "n:ok")]], "plain", [])
+
+
+async def go(port: int, frozen: bool) -> None:
+    data = tempfile.mkdtemp(prefix="medienzentrale-")
+    os.environ.update(SETTINGS)
+    world = FakeWorld()
+    world.install()
+    world.auto |= {41, 42, 43, 44, 81}
+    real = main.Hub
+    real.__init__.__globals__["make_provider"] = lambda _c: FakeAI(lambda s, p: "{}")
+
+    def hub(cfg, db):
+        h = real(cfg, db)
+        if not db.get("demo"):
+            db.set("demo", 1)
+            furnish(h, db, world)
+        return h
+
+    main.Hub = hub
+    life = None if frozen else asyncio.create_task(play(world))
+    print(f"http://localhost:{port}", flush=True)
+    await main.serve(data, port)
+    if life:
+        life.cancel()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level="WARNING")
+    asyncio.run(go(int(sys.argv[1]) if len(sys.argv) > 1 else 8765, "frozen" in sys.argv))

@@ -56,6 +56,8 @@ class FakeWorld:
         # indexers: what they say about their limits (None: they say nothing)
         self.ix = {"ix1": {"key": "eins", "hits": 40, "max": 200, "grabs": 5, "gmax": 50, "say": True, "error": None},
                    "ix2": {"key": "zwei", "hits": 0, "max": 100, "grabs": 0, "gmax": 20, "say": False, "error": None}}
+        self.arr_indexers: list[dict] = [{"id": 1, "name": "Schatzkarte", "enable": True, "enableInteractiveSearch": True, "implementation": "Newznab",
+                                          "fields": [{"name": "baseUrl", "value": "http://ix1"}, {"name": "categories", "value": [2030, 2040, 5030, 5040]}]}]
         self.ix_queries: list[tuple[str, dict]] = []
         self.nzbs: list[tuple[str, int, int]] = []  # (title, size, category)
         self.profiles = {n: [{"id": 1, "name": "Standard Deutsch", "items": items(720, 1080), "cutoff": 3, "minFormatScore": 0,
@@ -313,7 +315,9 @@ class FakeWorld:
             return [{"id": 1, "path": "/movies" if radarr else "/tv", "accessible": True, "freeSpace": 1800 * GB}]
         if p == "/diskspace":
             return [{"path": "/", "freeSpace": 1800 * GB, "totalSpace": 12000 * GB}]
-        if p in ("/health", "/indexer", "/manualimport"):
+        if p == "/indexer":
+            return self.arr_indexers
+        if p in ("/health", "/manualimport"):
             return []
         if p == "/downloadclient":
             return [{"enable": True, "implementation": "Sabnzbd", "fields": [

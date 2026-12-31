@@ -94,7 +94,7 @@ class Pick:
 
 @dataclass
 class Result:
-    status: str  # grabbed | running | complete | nothing | early | error | more
+    status: str  # grabbed | running | complete | nothing | early | error | more | limit
     count: int = 0
     releases: list[dict] = field(default_factory=list)  # what Radarr/Sonarr know (only other languages?)
     seasons: list[int] = field(default_factory=list)
@@ -164,6 +164,10 @@ class Autopilot:
         self.judge: Callable[[int, str], Awaitable[str]] | None = None  # (chat, question) -> the AI's answer
         self.max_gb: Callable[[Tracked], float | None] = lambda _t: None
         self.german_title: Callable[[str, dict], Awaitable[str | None]] | None = None
+        self.more_titles: Callable[[str, dict], Awaitable[list[str]]] | None = None  # further names of a title (AI, checked)
+        self.may_list: Callable[[Any, str], Awaitable[bool]] | None = None  # release lists cost the indexers' daily limit
+        self.grabbed: Callable[[Nzb], None] = lambda _n: None
+        self._limited: set[str] = set()  # wishes that could not be searched because of a daily limit
         self._judged: dict[tuple[str, str], bool] = {}
         self._left: dict[str, list[int]] = {}
         self._found: dict[str, int] = {}
@@ -213,7 +217,7 @@ class Autopilot:
                 t.next_try = (_at(t.added_at) + FIRST).isoformat()
             if _at(t.next_try) <= now:
                 out.append(t)
-        return sorted(out, key=lambda t: t.next_try)
+        return sorted(out, key=lambda t: (t.tries, t.next_try))  # the limit goes to those who had the fewest tries
 
     async def _step(self, t: Tracked) -> Result:
         try:
@@ -244,7 +248,7 @@ class Autopilot:
             t.tries = 0
             t.next_try = NEVER if t.service == "radarr" else _iso(timedelta(days=1))
             self.solved(f"wish:{t.key}")
-        elif r.status in ("running", "grabbed"):
+        elif r.status in ("running", "grabbed", "limit"):  # limit: not a try, it was not searched
             t.next_try = _iso(timedelta(hours=1))
         else:
             t.next_try = _iso(self.pause_after(t.tries))
@@ -279,6 +283,9 @@ class Autopilot:
             what = {"nicht überwacht": f"👁 {t.title} ist in {self._svc(t).kind} nicht überwacht, darum lädt nichts. "
                                        "Sag „such nochmal“, dann schalte ich es ein."}
             await self._answer(t, what.get(r.note, f"👍 {t.title}: Es fehlt nichts, was schon erschienen ist."), "done")
+        elif r.status == "limit":
+            await self._answer(t, f"⏳ {t.title}: Die Suchanfragen für heute sind aufgebraucht. Ich suche von allein weiter, "
+                                  "sobald wieder welche frei sind.", "nothing")
         elif r.status == "error" and self._errors.get(t.key, 0) == 2:  # not at the first hiccup
             await self._answer(t, f"⏳ {t.title}: {self._svc(t).kind} oder die Indexer antworten gerade nicht richtig. "
                                   "Ich versuche es weiter.", "nothing")
@@ -304,6 +311,14 @@ class Autopilot:
         other = {k: x for x in known if (k := " ".join(newznab.tokens(x))) and k not in have}
         return search + list(other.values())[:OTHER_NAMES], known
 
+    async def _releases(self, t: Tracked, svc: Any, kind: str, **params: Any) -> list[dict]:
+        """Radarr's/Sonarr's own release list, unless the part of the daily limit that is ours is used up."""
+        self._limited.discard(t.key)
+        if self.may_list and not await self.may_list(svc, kind):
+            self._limited.add(t.key)
+            return []
+        return await svc.releases(**params)
+
     async def _movie(self, t: Tracked) -> Result:
         movie = await self.radarr.get(t.arr_id)
         if movie.get("hasFile"):
@@ -316,11 +331,13 @@ class Autopilot:
             when = min((x[:10] for x in (movie.get("digitalRelease"), movie.get("physicalRelease")) if x), default="")
             return Result("early", note=when)
         (cap, german), limit = await self._wants(self.radarr, movie), self.max_gb(t)
-        rels = await self.radarr.releases(movieId=t.arr_id)
+        rels = await self._releases(t, self.radarr, "movie", movieId=t.arr_id)
         picks = [p for r in rels if (p := from_arr(r, cap, "movie", t.tried, max_gb=limit, german=german))]
         if not any(p.fits for p in picks):
             picks += await self._direct_movie(t, movie, cap, limit, german)
         n = await self._load(t, picks, f"{movie.get('title')}.{movie.get('year') or ''}")
+        if not n and t.key in self._limited:
+            return Result("limit")
         return Result("grabbed", n) if n else Result("nothing", releases=rels, note=f"{len(rels)} Releases")
 
     def _nzb_pick(self, n: Nzb, cap: int, kind: str, tried: list[str], parts: int = 1,
@@ -331,12 +348,24 @@ class Autopilot:
             return None
         return Pick(n.title, res, True, n.size, nzb=n)
 
-    def _can_direct(self) -> bool:
-        return self.indexer is not None and self.sab is not None and self.indexer.available()
+    def _can_direct(self, kind: str) -> bool:
+        return self.indexer is not None and self.sab is not None and self.indexer.available(kind)
+
+    async def _more(self, kind: str, item: dict, known: list[str]) -> list[str]:
+        """Names nobody thought of yet (only those that really belong to this title, see hub.pilot_titles)."""
+        if self.more_titles is None:
+            return []
+        try:
+            new = await self.more_titles(kind, item)
+        except Exception as e:  # noqa: BLE001 - only more search terms
+            log.info("Weitere Titel: %s", e)
+            return []
+        have = {" ".join(newznab.tokens(x)) for x in known}
+        return [x for x in new if " ".join(newznab.tokens(x)) not in have]
 
     async def _direct_movie(self, t: Tracked, movie: dict, cap: int, limit: float | None,
                             german: bool) -> list[Pick]:
-        if not self._can_direct():
+        if not self._can_direct("movie"):
             return []
         names, known = await self._names("movie", movie)
         year = movie.get("year")
@@ -350,6 +379,11 @@ class Autopilot:
         self._asked[t.key] = names
         try:
             found = await self.indexer.movie(names, year, movie.get("imdbId"), good)
+            self._limited.discard(t.key)
+            if not any(good(n) for n in found) and (more := await self._more("movie", movie, known)):
+                known += more
+                names += more
+                found += await self.indexer.movie(more, year, None, good)
         except IndexerError as e:
             self._indexer_down(e)
             return []
@@ -407,12 +441,16 @@ class Autopilot:
         todo = [s for s in self._left.get(t.key, sorted(have)) if s in have]
         cap, german = await self._wants(self.sonarr, series)
         rels: list[dict] = []
-        for season in todo[:SEASONS]:
+        for at, season in enumerate(todo[:SEASONS]):
             r, n = await self._season(t, series, season, [e for e in need if e["seasonNumber"] == season],
                                       sum(1 for e in aired if e["seasonNumber"] == season), cap, german)
             rels += r
             self._rels[t.key] = (self._rels.get(t.key, []) + r)[-600:]
             self._found[t.key] = self._found.get(t.key, 0) + n
+            if not n and t.key in self._limited:  # go on with this season as soon as the limit allows it
+                self._left[t.key] = todo[at:]
+                self._rels.pop(t.key, None)
+                return Result("grabbed", n) if (n := self._found.pop(t.key, 0)) else Result("limit")
         if todo[SEASONS:]:
             self._left[t.key] = todo[SEASONS:]
             return Result("more")
@@ -459,7 +497,7 @@ class Autopilot:
 
     async def _season(self, t: Tracked, series: dict, season: int, eps: list[dict], aired: int,
                       cap: int, german: bool) -> tuple[list[dict], int]:
-        rels = [r for r in await self.sonarr.releases(seriesId=t.arr_id, seasonNumber=season)
+        rels = [r for r in await self._releases(t, self.sonarr, "series", seriesId=t.arr_id, seasonNumber=season)
                 if r.get("seasonNumber") in (season, None)]
         need = {e["episodeNumber"]: e for e in eps}
         picks = [p for r in rels if (p := from_arr(r, cap, "episode", t.tried, aired, german=german))]
@@ -477,7 +515,7 @@ class Autopilot:
 
     async def _direct_season(self, t: Tracked, series: dict, season: int, left: set[int], whole: bool, aired: int,
                              cap: int, german: bool) -> list[Pick]:
-        if not self._can_direct():
+        if not self._can_direct("series"):
             return []
         names, known = await self._names("series", series)
         out: dict[str, Pick] = {}
@@ -497,6 +535,11 @@ class Autopilot:
         self._asked[t.key] = names
         try:
             found += await self.indexer.series(names, series.get("tvdbId"), season, None, good, german)
+            self._limited.discard(t.key)
+            if not any(good(n) for n in found) and (more := await self._more("series", series, known)):
+                known += more
+                names += more
+                found += await self.indexer.series(more, None, season, None, good, german)
             for n in found:
                 if p := pick(n, newznab.match_series(n.title, known)):
                     out[p.guid] = p
@@ -575,7 +618,9 @@ class Autopilot:
                 self.problem(f"cat:{svc.kind}", f"In {svc.kind} hat SABnzbd keine Kategorie (Settings → Download Clients). "
                                                 "Ohne sie kann ich nichts direkt vom Indexer laden.")
                 return None
-            return await self.sab.add_url(nzb.url, name, cat)
+            nzo = await self.sab.add_url(nzb.url, name, cat)
+            self.grabbed(nzb)
+            return nzo
         except (ArrError, SabError) as e:
             log.info("Direkt laden: %s", e)
             return "" if isinstance(e, SabError) and "nicht erreichbar" not in str(e) else None
@@ -715,7 +760,7 @@ class Autopilot:
         title = book.get("title") or p.title.split(" – ")[0]
         author = (book.get("author") or {}).get("authorName") or (p.title.split(" – ")[1] if " – " in p.title else "")
         try:
-            rels = await chaptarr.releases(bookId=p.book_id)
+            rels = await chaptarr.releases(bookId=p.book_id) if not self.may_list or await self.may_list(chaptarr, "book") else []
         except ArrError as e:
             log.info("Buch-Releases %s: %s", p.title, e)
             rels = []
@@ -730,7 +775,7 @@ class Autopilot:
                 return ""
             except ArrError as e:
                 log.info("Buch %s nicht geladen: %s", r.get("title"), e)
-        if not self._can_direct():
+        if not self._can_direct("book"):
             return None
 
         def fits(n: Nzb) -> bool:
