@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from arrbot.ai import toolgroups
-from arrbot.bot import admin
+from arrbot.core import adminview as admin
 from arrbot.core import activity, guard
 from arrbot.ai.agent import PRICES
 from arrbot.ai.llm import ToolCall

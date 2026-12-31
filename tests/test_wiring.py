@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import httpx
 from telegram.ext import ExtBot
 
-from arrbot.bot import app as bot_mod
-from arrbot.core import health
+from arrbot.bot.app import build_app
+from arrbot.core import health, hub as hub_mod
 from arrbot.config import ArrConfig, Config, LLMConfig
 from arrbot.ai.llm import Turn
 from arrbot.sources.newznab import Newznab
@@ -37,10 +37,10 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(ExtBot, "send_message", send_message)
     monkeypatch.setattr(ExtBot, "set_my_commands", nop)
     for name in ("Radarr", "Sonarr"):
-        real = getattr(bot_mod, name)
-        monkeypatch.setattr(bot_mod, name, lambda c, real=real: real(c, transport=T(w.arr)))
-    monkeypatch.setattr(bot_mod, "SABnzbd", lambda u, k: SABnzbd(u, k, transport=T(w.sab)))
-    monkeypatch.setattr(bot_mod.newznab, "Newznab", lambda u, k: Newznab(u, k, transport=T(w.indexer)))
+        real = getattr(hub_mod, name)
+        monkeypatch.setattr(hub_mod, name, lambda c, real=real: real(c, transport=T(w.arr)))
+    monkeypatch.setattr(hub_mod, "SABnzbd", lambda u, k: SABnzbd(u, k, transport=T(w.sab)))
+    monkeypatch.setattr(hub_mod.newznab, "Newznab", lambda u, k: Newznab(u, k, transport=T(w.indexer)))
 
     class LLM:
         name, model = "openai", "gpt-6-luna"
@@ -49,22 +49,23 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
             assert "Welle.Die.Gansel" in history[0].text and tools == []
             return Turn("assistant", text="[1]", usage={"input": 100, "output": 5})
 
-    monkeypatch.setattr(bot_mod, "make_provider", lambda _c: LLM())
+    monkeypatch.setattr(hub_mod, "make_provider", lambda _c: LLM())
     cfg = Config("1:x", ADMIN, {USER}, LLMConfig("openai", "gpt-6-luna", "k"), ArrConfig("http://r", "k"),
                  ArrConfig("http://s", "k"), data_dir=str(tmp_path), sabnzbd_url="http://sab", sabnzbd_api_key="k",
                  indexer_url="http://ix", indexer_api_key="geheim", update_repo="")
 
     async def run():
-        app = bot_mod.build_app(cfg)
+        hub = hub_mod.Hub(cfg)
+        app = build_app(hub)
         await app.post_init(app)
-        jobs = {j.name: j for j in app.job_queue.jobs()}
+        await hub.start()
+        jobs = hub.clock.jobs
         assert {"autopilot", "nachholen", "tagesueberblick", "ueberwachung"} <= set(jobs)
-        pilot = next(c.cell_contents for c in jobs["autopilot"].callback.__closure__)
-        store = pilot.store
+        pilot, store = hub.pilot, hub.store
 
         async def step():
             t.next_try = utcnow().isoformat()
-            await jobs["autopilot"].callback(None)
+            await hub.clock.fire(jobs["autopilot"])
 
         # only English: the requester is asked once, the admin hears nothing
         w.releases = [rel("The.Wave.2008.1080p", langs=("English",), why=["Language is not wanted"])]
@@ -84,7 +85,7 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         # its message has a bar that fills up, and so has /downloads
         w.slots = [{"nzo_id": "nzo1", "status": "Downloading", "percentage": "30", "mb": "9000", "mbleft": "6300",
                     "timeleft": "0:05:00", "index": 0}]
-        await jobs["fortschritt"].callback(None)
+        await hub.clock.fire(jobs["fortschritt"])
         assert edited[-1][:2] == (USER, 2) and "🟩🟩🟩⬜" in edited[-1][2] and "30 %" in edited[-1][2]
         cmds = [h for g in app.handlers.values() for h in g]
         show = next(h for h in cmds if "downloads" in getattr(h, "commands", ()))
@@ -92,7 +93,7 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
                                             effective_user=SimpleNamespace(id=USER)), None)
         assert "Die Welle" in sent[-1][1] and "30 %" in sent[-1][1] and "läuft von selbst weiter" in sent[-1][1]
         w.slots[0].update(percentage="80", mbleft="1800")
-        await jobs["fortschritt"].callback(None)
+        await hub.clock.fire(jobs["fortschritt"])
         assert {e[1] for e in edited if "80 %" in e[2]} == {2, 3}
         sent.pop()
 
@@ -109,13 +110,13 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
 
         monkeypatch.setattr(health, "run_checks", checks)
         for _ in range(5):
-            await jobs["ueberwachung"].callback(None)
+            await hub.clock.fire(jobs["ueberwachung"])
         assert len(sent) == 2
-        await jobs["ueberwachung"].callback(None)
+        await hub.clock.fire(jobs["ueberwachung"])
         assert sent[-1][0] == ADMIN and "Radarr ist nicht erreichbar" in sent[-1][1] and len(sent) == 3
-        await jobs["tagesueberblick"].callback(None)
+        await hub.clock.fire(jobs["tagesueberblick"])
         assert "TMDB ist nicht erreichbar" in sent[-1][1] and len(sent) == 4
-        await jobs["tagesueberblick"].callback(None)
+        await hub.clock.fire(jobs["tagesueberblick"])
         assert len(sent) == 4  # nothing new: no message
 
         # /meldungen switches it
@@ -125,6 +126,6 @@ def test_wish_and_admin_notices_end_to_end(tmp_path, monkeypatch):
         assert "Ruhe-Modus" in sent[-1][1] and sent[-1][2].inline_keyboard[-1][0].callback_data == "nt:quiet"
         await cmd.callback(SimpleNamespace(effective_chat=SimpleNamespace(id=USER)), None)
         assert "Admin" not in sent[-1][1]
-        await app.post_shutdown(app)
+        await hub.stop()
 
     asyncio.run(run())

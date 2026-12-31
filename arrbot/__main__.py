@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import sys
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from .bot.app import build_app
 from .config import load_config
+from .core.hub import Hub
 
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
@@ -25,6 +27,22 @@ def setup_logging() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)  # hides the bot token in URLs
 
 
+async def run(cfg) -> None:
+    hub = Hub(cfg)
+    app = build_app(hub)
+    async with app:
+        await app.post_init(app)
+        await hub.start()
+        await app.start()
+        await app.updater.start_polling(allowed_updates=["message", "callback_query"])
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await app.updater.stop()
+            await app.stop()
+            await hub.stop()
+
+
 def main() -> None:
     setup_logging()
     log = logging.getLogger("arrbot")
@@ -34,7 +52,7 @@ def main() -> None:
     except SystemExit as e:
         log.error("Konfigurationsfehler: %s", e)
         raise
-    build_app(cfg).run_polling(allowed_updates=["message", "callback_query"])
+    asyncio.run(run(cfg))
 
 
 if __name__ == "__main__":

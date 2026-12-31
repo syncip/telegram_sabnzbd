@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
-from ..core import activity, guard
-from ..core.users import ADMIN, BLOCKED, PENDING, PERMS, USER, limit_text, quality_label
+from . import activity, guard
+from .users import ADMIN, BLOCKED, PENDING, PERMS, USER, limit_text, quality_label
 
 # Models OpenAI shuts down (date shown as a warning wherever the model is named).
 SHUTDOWN = {"gpt-4o-mini": "14.01.2027", "gpt-4o": "14.01.2027", "gpt-4.1": "14.01.2027",

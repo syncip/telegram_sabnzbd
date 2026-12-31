@@ -387,13 +387,14 @@ def test_added_movie_mentions_german_release(tmp_path):
 def test_bot_builds(tmp_path, monkeypatch):
     from arrbot.bot.app import build_app
     from arrbot.config import load_config
+    from arrbot.core.hub import Hub
 
     for k, v in {"TELEGRAM_BOT_TOKEN": "123:abc", "ADMIN_USER_ID": "1", "LLM_PROVIDER": "openai",
                  "LLM_API_KEY": "k", "RADARR_URL": "http://r", "RADARR_API_KEY": "k",
                  "SABNZBD_URL": "http://sab:8080", "SABNZBD_API_KEY": "k", "TMDB_API_KEY": "t",
                  "DATA_DIR": str(tmp_path)}.items():
         monkeypatch.setenv(k, v)
-    app = build_app(load_config())
+    app = build_app(Hub(load_config()))
     assert app.handlers
 
 
