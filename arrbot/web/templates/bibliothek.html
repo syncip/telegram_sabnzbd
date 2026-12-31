@@ -1,0 +1,9 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Bibliothek</h1><p>Was da ist und was noch fehlt</p></div><a class="btn main" href="/neu">Neuer Wunsch</a></div>
+{% for e in errors %}<div class="card bad"><p>{{ e }}</p></div>{% endfor %}
+<div class="row between">
+<div class="seg">{% for k, l in (('','Alle'),('film','Filme'),('serie','Serien'),('buch','Bücher')) if k != 'buch' or has_books %}<a href="/bibliothek?art={{ k }}&stand={{ stand }}" {% if art == k %}class="on" aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</div>
+<div class="seg">{% for k, l in (('','Alles'),('da','Vollständig'),('fehlt','Fehlt etwas')) %}<a href="/bibliothek?art={{ art }}&stand={{ k }}" {% if stand == k %}class="on" aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</div>
+<form action="/bibliothek" class="grow" style="max-width:320px"><input type="hidden" name="art" value="{{ art }}"><input type="hidden" name="stand" value="{{ stand }}"><label class="sr" for="suche">In der Bibliothek suchen</label><input id="suche" type="search" name="suche" value="{{ suche }}" placeholder="In der Bibliothek suchen" hx-get="/bibliothek" hx-include="closest form" hx-trigger="input changed delay:300ms" hx-target="#liste"></form></div>
+<div id="liste" class="stack" style="gap:24px">{% include 'bibliothek_teil.html' %}</div>
+{% endblock %}

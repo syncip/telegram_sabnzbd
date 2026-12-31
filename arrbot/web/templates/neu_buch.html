@@ -1,0 +1,5 @@
+<form class="card" hx-post="/neu/buch" hx-target="#ergebnis" hx-disabled-elt="find button.main"><div><p class="sub">Buch</p><h2>{{ 'Dieses Buch?' if hits|length == 1 else 'Welches Buch?' }}</h2></div>
+<fieldset><legend class="sr">Buch</legend>{% for b in hits %}<label class="c"><input type="radio" name="buch" value="{{ loop.index0 }}" {% if loop.first %}checked{% endif %}><span><strong>{{ name(b) }}</strong>{% if there(b) %} <span class="b ok">schon da</span>{% endif %}</span></label>{% endfor %}</fieldset>
+<fieldset><legend>Format</legend><div class="pick">{% for k, v in formats.items() %}<label><input type="radio" name="format" value="{{ k }}" {% if k == fmt %}checked{% endif %}><span>{{ v }}</span></label>{% endfor %}</div></fieldset>
+{% if over %}<p class="card bad">{{ over }}</p>{% endif %}
+<p class="sub small">Sobald das Buch da ist, kannst du es unter „Meldungen“ herunterladen.</p><div><button class="main">Wünschen<span class="wait"> …</span></button></div></form>

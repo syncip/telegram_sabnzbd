@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 
 FIRST = timedelta(minutes=10)  # if nobody reports the search as done
 RETRY = [30, 120, 360, 720, 1440]  # minutes until the next try; the last one repeats
-OLD_TRIES, OLD_RETRY = 30, 3 * 1440  # a wish nobody has for weeks: every three days is enough
+OLD_TRIES = 30  # a wish nobody has for weeks: rarely (rare_days) is enough
 ERROR_RETRY = timedelta(minutes=15)
 GRACE = timedelta(minutes=3)  # a download that just started is announced by the tracker, not here
 PART_AFTER = timedelta(days=3)  # episodes out for so long and still not found: say so, even if others came
@@ -149,15 +149,17 @@ def wants_german(profile: dict) -> bool:
 
 class Autopilot:
     def __init__(self, store: Store, radarr: Any, sonarr: Any, sab: Any = None, indexer: Newznab | None = None,
-                 no_release: bool = True):
+                 no_release: bool = True, plan: list[int] | None = None, rare_days: int = 3):
         self.store = store
         self.radarr, self.sonarr, self.sab, self.indexer = radarr, sonarr, sab, indexer
+        self.plan, self.rare = plan or RETRY, rare_days * 1440
         self.no_release = no_release  # NO_RELEASE_NOTICE_MINUTES = 0: never say "nothing found"
         # Set by the bot
         self.tell: Callable[[Tracked, str, str], Awaitable[None]] | None = None  # (wish, text, kind)
         self.nothing: Callable[[Tracked, Result], Awaitable[None]] | None = None
         self.answer: Callable[[Tracked, str, str], Awaitable[None]] | None = None  # to the promised chats only
         self.problem: Callable[[str, str], None] = lambda _k, _t: None
+        self.event: Callable[[Tracked, Result], None] = lambda _t, _r: None  # the web page shows what happened
         self.solved: Callable[[str], None] = lambda _k: None
         self.judge: Callable[[int, str], Awaitable[str]] | None = None  # (chat, question) -> the AI's answer
         self.max_gb: Callable[[Tracked], float | None] = lambda _t: None
@@ -178,6 +180,10 @@ class Autopilot:
     def soon(self, t: Tracked, wait: timedelta = timedelta(0)) -> None:
         """Look at this wish in the next round (its search is done, or a download failed)."""
         t.next_try = _iso(wait)
+
+    def pause_after(self, tries: int) -> timedelta:
+        """Until the next try, after `tries` tries that found nothing."""
+        return timedelta(minutes=self.plan[min(tries, len(self.plan) - 1)] if tries < OLD_TRIES else max(self.rare, self.plan[-1]))
 
     async def round(self) -> None:
         """Every 30 seconds. Never runs twice at the same time (searches take long)."""
@@ -241,7 +247,7 @@ class Autopilot:
         elif r.status in ("running", "grabbed"):
             t.next_try = _iso(timedelta(hours=1))
         else:
-            t.next_try = _iso(timedelta(minutes=RETRY[min(t.tries, len(RETRY) - 1)] if t.tries < OLD_TRIES else OLD_RETRY))
+            t.next_try = _iso(self.pause_after(t.tries))
             t.tries += 1
             r.names = self._asked.pop(t.key, [])
             r.part = t.grabbed
@@ -250,6 +256,7 @@ class Autopilot:
                 if self.nothing:
                     await self.nothing(t, r)
                 t.promised = []
+        self.event(t, r)
         await self._keep_word(t, r)
         return r
 

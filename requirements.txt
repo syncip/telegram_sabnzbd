@@ -4,3 +4,7 @@ google-genai==3.6.1
 anthropic==2.14.0
 openai==3.59.0
 tzdata==2026.6
+fastapi==0.170.9
+uvicorn==0.58.0
+jinja2==3.1.6
+python-multipart==0.0.37

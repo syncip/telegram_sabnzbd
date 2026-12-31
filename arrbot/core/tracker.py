@@ -78,6 +78,7 @@ class Tracker:
         self.track_for = timedelta(days=track_days)
         self.seen: dict[str, list[int]] = defaultdict(list, {k: list(v) for k, v in store.state.seen.items()})
         # live(wish, chat, text) sends "Download gestartet" as a message whose bar fills up (live.py)
+        self.event: Callable[[str, str], None] = lambda _key, _text: None  # (key, text): what happened to a title
         self.live: Callable[[Tracked, int, str], Awaitable[None]] | None = None
         self.sab = sab
         self.hint = hint  # extra text for the "no release" notice, e.g. German release dates
@@ -175,6 +176,7 @@ class Tracker:
             msg = self._event_message(t, event, recs)
             if not msg:
                 continue
+            self.event(key, msg)
             t.last_activity = now.isoformat()
             if self.pilot and event == FAILED:
                 t.grabbed = False

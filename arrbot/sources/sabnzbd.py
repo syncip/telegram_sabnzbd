@@ -35,6 +35,8 @@ class SabQueue:
     paused: bool
     speed_kbps: float
     slots: dict[str, SabSlot]  # by nzo_id
+    limit_kbps: float = 0.0  # speed limit, 0 = none
+    left: timedelta | None = None  # until everything is loaded
 
     @property
     def speed_text(self) -> str:
@@ -100,7 +102,8 @@ class SABnzbd:
                 position=int(_float(s.get("index"))),
             )
             slots[slot.nzo_id] = slot
-        return SabQueue(paused=bool(q.get("paused")), speed_kbps=_float(q.get("kbpersec")), slots=slots)
+        return SabQueue(paused=bool(q.get("paused")), speed_kbps=_float(q.get("kbpersec")), slots=slots,
+                        limit_kbps=_float(q.get("speedlimit_abs")) / 1024, left=parse_timeleft(q.get("timeleft")))
 
 
     async def _api(self, data: dict) -> dict:
@@ -120,6 +123,21 @@ class SABnzbd:
         if not body.get("status") or not ids:
             raise SabError("SABnzbd hat den Download nicht angenommen")
         return str(ids[0])
+
+    # ---- controls of the web page ----
+    async def pause(self, on: bool) -> None:
+        await self._api({"mode": "pause" if on else "resume"})
+
+    async def limit(self, mb_per_s: int) -> None:
+        """0 = no limit. SABnzbd takes "10M" as an absolute value."""
+        await self._api({"mode": "config", "name": "speedlimit", "value": f"{mb_per_s}M" if mb_per_s else "0"})
+
+    async def first(self, nzo_id: str) -> None:
+        """Load this one next."""
+        await self._api({"mode": "switch", "value": nzo_id, "value2": "0"})
+
+    async def remove(self, nzo_id: str) -> None:
+        await self._api({"mode": "queue", "name": "delete", "value": nzo_id, "del_files": "1"})
 
     async def history(self) -> dict[str, dict]:
         """Finished and failed jobs by id: {"status": "Completed" | "Failed" | …}."""

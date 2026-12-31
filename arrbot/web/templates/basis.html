@@ -1,0 +1,27 @@
+{% import '_m.html' as m with context %}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} – Medienzentrale</title>
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0,"selfRequestsOnly":true}'>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css?{{ version }}">
+<script src="/static/htmx.min.js" defer></script><script src="/static/app.js?{{ version }}" defer></script>
+</head>
+<body hx-headers='{"X-CSRF":"{{ ctx.csrf }}"}' hx-target="#hinweis">
+<nav class="side" aria-label="Hauptmenü">
+<a class="brand" href="/">Medienzentrale</a>
+<button type="button" id="menue" data-do="menue" aria-expanded="false">Menü</button>
+<div class="links">
+{% for url, key, label, only_admin in NAV if ctx.admin or not only_admin %}
+<a class="item {% if nav_key == key %}on{% endif %}" href="{{ url }}" {% if nav_key == key %}aria-current="page"{% endif %}>{{ icon(key) }}{{ label }}</a>
+{% endfor %}
+<a class="item {% if nav_key == 'meldungen' %}on{% endif %}" href="/meldungen">{{ icon('meldungen') }}Meldungen<span id="ungelesen"></span></a>
+<a class="item {% if nav_key == 'ich' %}on{% endif %}" href="/ich">{{ icon('ich') }}Mein Konto</a>
+</div>
+<div class="foot" hx-get="/teil/fuss" hx-trigger="load, every 15s" hx-target="this"></div>
+</nav>
+<main>{% block main %}{% endblock %}</main>
+<div id="hinweis" role="status" aria-live="polite"></div>
+</body></html>

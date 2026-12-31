@@ -1,0 +1,5 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Wünsche</h1><p>Was gesucht wird, was hakt und wann es weitergeht</p></div><div class="row"><button type="button" hx-post="/suchen/alle" hx-disabled-elt="this">Alle Offenen jetzt suchen</button><a class="btn main" href="/neu">Neuer Wunsch</a></div></div>
+<div id="liste" hx-get="/wuensche?stand={{ stand }}&alle={{ alle }}" hx-trigger="every 20s, neu from:body" hx-target="this" class="stack" style="gap:24px">{% include 'wuensche_teil.html' %}</div>
+{% if plan %}<section class="card"><h2>Wann wird wieder gesucht?</h2><div class="plan">{% for when, after in plan %}<div style="background:color-mix(in srgb,#E9EDEE {{ (100 * loop.index0 / (plan|length - 1))|round|int }}%,#FFCC1A)"><b>{{ when }}</b><span class="small">{{ after }}</span></div>{% endfor %}</div>{% if ctx.admin %}<p class="sub small">Die Abstände stehen unter <a href="/einstellungen#plan">Einstellungen</a>.</p>{% endif %}</section>{% endif %}
+{% endblock %}

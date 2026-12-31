@@ -1,0 +1,7 @@
+<div class="split" style="grid-template-columns:minmax(240px,320px) minmax(0,1fr)"><form class="card" hx-post="/neu/ideen" hx-target="#ideen" hx-trigger="change, submit" hx-indicator="#ideen"><h2>Wonach ist dir?</h2>
+<fieldset><legend>Art</legend><div class="pick">{% for k, v in (('','Beides'),('movie','Film'),('series','Serie')) %}<label><input type="radio" name="art" value="{{ k }}" {% if ask.only == k %}checked{% endif %}><span>{{ v }}</span></label>{% endfor %}</div></fieldset>
+<label class="f">Stimmung<select name="stimmung"><option value="">egal</option>{% for x in moods + ((ask.mood,) if ask.mood and ask.mood not in moods else ()) %}<option {% if x == ask.mood %}selected{% endif %}>{{ x }}</option>{% endfor %}</select></label>
+<label class="f">Höchstens<select name="minuten"><option value="">egal</option>{% for x in (30, 60, 90, 120, 150) if x != ask.max_minutes %}<option value="{{ x }}">{{ x }} Minuten</option>{% endfor %}{% if ask.max_minutes %}<option value="{{ ask.max_minutes }}" selected>{{ ask.max_minutes }} Minuten</option>{% endif %}</select></label>
+<label class="f">Ähnlich wie<input name="wie" value="{{ ask.like }}" maxlength="80" placeholder="Titel"></label>
+{% if people %}<label class="f">Wer schaut mit?<select name="mit"><option value="">nur ich</option>{% for u in people %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></label>{% endif %}
+<button>Neue Vorschläge</button></form><div id="ideen" class="stack busy">{% include 'neu_ideen_teil.html' %}</div></div>

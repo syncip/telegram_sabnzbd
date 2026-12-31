@@ -1,0 +1,1 @@
+{% extends 'plain.html' %}{% block main %}<div class="card"><h1>{{ 'Nicht gefunden' if code == 404 else 'Das geht gerade nicht' }}</h1><p>{{ text }}</p><p><a class="btn" href="/">Zur Übersicht</a></p></div>{% endblock %}

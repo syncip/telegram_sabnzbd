@@ -1,0 +1,5 @@
+<div class="card"><div class="title"><h2>Vorschläge</h2>{% if offer %}<button type="button" class="link" hx-post="/neu/idee/nein" hx-vals='{"offer":"{{ offer.id }}"}'>Nichts davon</button>{% endif %}</div>
+{% if note %}<p>{{ note }}</p>{% endif %}
+{% if offer %}{% if offer.intro %}<p class="sub">{{ offer.intro|plain }}</p>{% endif %}
+<div class="lines">{% for x in offer.cands %}<div class="row between"><div class="grow tight"><strong>{{ x.title }}{% if x.year %} ({{ x.year }}){% endif %}</strong><span class="sub small">{{ 'Film' if x.kind == 'movie' else 'Serie' }}{% if x.genres %}, {{ x.genres[:3]|join(', ') }}{% endif %}{% if x.rating %}, Bewertung {{ x.rating|num }}{% endif %}</span>{% if x.why %}<span class="small">{{ x.why|plain }}</span>{% endif %}</div><button type="button" hx-get="/neu/karte/{{ x.kind }}/{{ x.ext_id }}" hx-target="#ergebnis">Auswählen</button></div>{% endfor %}
+{% for t in offer.tips %}<p>{{ t|plain }}</p>{% endfor %}</div>{% endif %}</div>

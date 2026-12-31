@@ -1,0 +1,4 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Übersicht</h1><p>{{ ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'][today.weekday()] }}, {{ today.day }}. {{ ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'][today.month-1] }}</p></div><a class="btn main" href="/neu">Neuer Wunsch</a></div>
+<div hx-get="/teil/uebersicht" hx-trigger="every 15s, neu from:body" hx-target="this" style="display:contents">{% include 'uebersicht_teil.html' %}</div>
+{% endblock %}

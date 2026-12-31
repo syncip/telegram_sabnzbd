@@ -1,0 +1,25 @@
+{% extends 'basis.html' %}{% block main %}
+{% set name = german_name or item.title %}
+<div class="card"><div class="row detail" style="align-items:flex-start;gap:24px;flex-wrap:nowrap"><div class="big">{{ m.cover(item, name) }}</div><div class="stack grow">
+<div><p class="sub">{{ 'Film' if kind == 'movie' else 'Serie' }}{% if item.year %}, {{ item.year }}{% endif %}{% if item.runtime %}, {{ item.runtime }} Minuten{% endif %}{% if german_name and german_name != item.title %}, im Original {{ item.title }}{% endif %}</p><h1>{{ name }}</h1></div>
+<p>{% if wish %}{{ m.badge(states[wish.state][0], states[wish.state][1]) }} {{ wish.why|plain }}{% if wish.state == 'sucht' and wish.next_try %}. Nächste Suche {{ when(wish.next_try) }}.{% endif %}{% elif kind == 'movie' and file %}{{ m.badge('vorhanden', 'ok') }} {{ res_label(resolution) }}, {{ sound(file) }}, {{ file.size|gb }}{% elif kind == 'series' and item.statistics.episodeFileCount %}{{ m.badge('vollständig', 'ok') if item.statistics.episodeFileCount >= item.statistics.episodeCount else m.badge('unvollständig') }} {{ item.statistics.episodeFileCount }} von {{ item.statistics.episodeCount }} Folgen, {{ item.statistics.sizeOnDisk|gb }}{% else %}{{ m.badge('nicht gewünscht') }}{% endif %}</p>
+{% if wish and wish.pct is not none %}{{ m.bar(wish.pct) }}{% endif %}
+<p class="sub" style="max-width:70ch">{{ item.overview or '' }}</p>
+<p class="sub small">Profil: {{ profile.name or 'unbekannt' }}{% if owners %}. Gewünscht von {{ owners }}{% endif %}</p>
+<div class="row">{% if mine and (not file or kind == 'series') %}{{ m.search_btn(kind, item.id, 'main') }}{% endif %}
+{% if kind == 'series' or not file %}<a class="btn" href="/neu/karte/{{ kind }}/{{ item.tmdbId if kind == 'movie' else item.tvdbId }}">{{ 'Staffeln dazu wünschen' if kind == 'series' else 'Auch für mich wünschen' }}</a>{% endif %}
+{% if may_pause and not (kind == 'movie' and file) %}{% if paused %}<button type="button" hx-post="/weiter/{{ kind }}/{{ item.id }}">Suche fortsetzen</button>{% else %}<button type="button" hx-post="/pause/{{ kind }}/{{ item.id }}">Suche pausieren</button>{% endif %}{% endif %}
+{% if may_delete %}<button type="button" data-do="frage" data-ziel="weg">Löschen</button>{% endif %}</div></div></div></div>
+{% block extra %}{% endblock %}
+{% if kind == 'series' and seasons %}<section class="card flush"><div class="title"><h2>Folgen</h2><div class="seg">{% for s in seasons %}<a href="?staffel={{ s.seasonNumber }}" {% if s.seasonNumber == staffel %}class="on" aria-current="true"{% endif %}>Staffel {{ s.seasonNumber }}</a>{% endfor %}</div></div>
+<div class="scroll"><table><thead><tr><th>Folge</th><th>Erschienen</th><th>Stand</th><th>Qualität</th><th>Ton</th><th>Größe</th><th></th></tr></thead><tbody>
+{% for e in episodes %}<tr><td><strong class="num">{{ e.nr }}</strong> {{ e.title }}</td><td class="nowrap num">{{ e.at.strftime('%d.%m.%Y') if e.at else 'offen' }}</td><td>{{ m.badge(e.state[0], e.state[1]) }}</td><td>{{ res_label(e.res) }}</td><td>{{ e.sound }}</td><td class="nowrap num">{{ e.size|gb }}</td><td class="right">{% if e.missing and mine %}<button type="button" class="small-btn" hx-post="/titel/series/{{ item.id }}/versionen" hx-vals='{"folge":"{{ e.id }}"}' hx-target="#versionen" hx-disabled-elt="this">Versionen ansehen</button>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+{% if mine %}<section class="card flush" id="versionen"><div class="title"><h2>Gefundene Versionen</h2>
+<button type="button" hx-post="/titel/{{ kind }}/{{ item.id }}/versionen" {% if kind == 'series' %}hx-vals='{"staffel":"{{ staffel }}"}'{% endif %} hx-target="#versionen" hx-disabled-elt="this">{{ 'Versionen ansehen' if kind == 'movie' else 'Ganze Staffel %s ansehen'|format(staffel) }}<span class="wait">, sucht …</span></button></div>
+<p class="sub" style="padding:0 22px 20px">Fragt die Indexer und zeigt, was es gibt und warum es nicht geladen wurde. Das zählt als Suche.</p></section>{% endif %}
+<section class="card"><h2>Verlauf</h2>{% if events %}<div class="lines">{% for e in events %}<div class="row" style="align-items:baseline;gap:16px"><span class="sub small num" style="min-width:110px">{{ ago(e.at) }}</span><span class="grow">{{ e.text|msg('md') }}</span></div>{% endfor %}</div>{% else %}<p class="sub">Noch nichts aufgezeichnet.</p>{% endif %}</section>
+{% if may_delete %}<dialog id="weg"><form class="stack" hx-post="/loeschen/{{ kind }}/{{ item.id }}"><h2>{{ name }} löschen?</h2>
+{% if file or (kind == 'series' and item.statistics.episodeFileCount) %}<fieldset><label class="c"><input type="radio" name="dateien" value="1" checked>Mit allen Dateien ({{ (item.sizeOnDisk if kind == 'movie' else item.statistics.sizeOnDisk)|gb }})</label><label class="c"><input type="radio" name="dateien" value="0">Nur aus {{ 'Radarr' if kind == 'movie' else 'Sonarr' }} entfernen, Dateien behalten</label></fieldset>{% else %}<p>Er wird dann nicht mehr gesucht.</p>{% endif %}
+<div class="row"><button class="danger">Endgültig löschen</button><button type="button" data-do="zu">Abbrechen</button></div></form></dialog>{% endif %}
+{% endblock %}

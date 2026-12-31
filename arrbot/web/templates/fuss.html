@@ -1,0 +1,5 @@
+{% if snap.sab_ok %}<span>{% if snap.sab_paused %}<strong>Downloads angehalten</strong>{% elif left %}<strong>{{ snap.sab_speed or 'steht' }}</strong>, noch {{ left|gb }}{% else %}Gerade lädt nichts{% endif %}</span>
+{% elif snap.sab_ok is false %}<span class="bad">SABnzbd antwortet nicht</span>{% endif %}
+{% for d in disks %}<span {% if warn and d.free < warn %}class="bad"{% endif %}>Frei: <strong>{{ d.free|gb }}</strong>{% if disks|length > 1 %} ({{ d.path }}){% endif %}</span>{% endfor %}
+{% for e in errors %}<span class="bad">{{ e }}</span>{% endfor %}
+<span id="ungelesen" hx-swap-oob="true" {% if unread %}class="dot"{% endif %}>{% if unread %}{{ unread }}<span class="sr"> ungelesen</span>{% endif %}</span>

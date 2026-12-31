@@ -1,0 +1,5 @@
+<div class="card"><h2>Plex</h2>
+{% if error %}<p class="card bad">{{ error }}</p>{% endif %}
+{% if plex %}<p><span class="b ok">verbunden</span> {{ plex.username }}, Server {{ plex.server_name }}</p><p class="sub">Damit weiß die Medienzentrale, was du gesehen hast. Das hilft bei Vorschlägen und beim Aufräumen.</p><div><button type="button" hx-post="/ich/plex/trennen" hx-target="#plex">Trennen</button></div>
+{% elif code %}<p>Öffne <a href="https://plex.tv/link" target="_blank" rel="noopener">plex.tv/link</a> und gib diesen Code ein:</p><p class="code">{{ code }}</p><p class="sub" hx-get="/ich/plex/warten" hx-trigger="load delay:3s" hx-target="#plex">Wartet auf die Eingabe. Diese Seite merkt es von allein.</p>
+{% else %}<p>Verbinde dein Konto, damit die Medienzentrale weiß, was du schon gesehen hast.</p><div><button type="button" class="main" hx-post="/ich/plex" hx-target="#plex">Plex verbinden</button></div>{% endif %}</div>

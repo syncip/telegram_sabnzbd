@@ -1,0 +1,50 @@
+// The little the page does itself: menu on the phone, questions before deleting, hints that go away, copying a link.
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-do]");
+  if (!t) return;
+  const what = t.dataset.do;
+  if (what === "menue") {
+    const open = t.closest("nav").classList.toggle("open");
+    t.setAttribute("aria-expanded", open);
+  } else if (what === "zu") {
+    (t.closest("dialog") ? t.closest("dialog").close() : t.closest(".toast").remove());
+  } else if (what === "frage") {
+    document.getElementById(t.dataset.ziel).showModal();
+  } else if (what === "kopieren") {
+    const field = document.getElementById(t.dataset.ziel);
+    field.select();
+    (navigator.clipboard ? navigator.clipboard.writeText(field.value) : Promise.resolve(document.execCommand("copy")))
+      .then(() => { t.textContent = "Kopiert"; });
+  } else if (what === "alle") {
+    const on = t.dataset.an !== "1";
+    document.querySelectorAll(t.dataset.ziel).forEach((c) => { if (!c.disabled) c.checked = on; });
+    t.dataset.an = on ? "1" : "";
+    document.querySelector(t.dataset.ziel)?.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+});
+let timer;
+document.addEventListener("htmx:afterSwap", (e) => {
+  if (e.detail.target.id !== "hinweis") return;
+  clearTimeout(timer);
+  timer = setTimeout(() => { e.detail.target.innerHTML = ""; }, e.detail.target.querySelector(".bad") ? 12000 : 6000);
+});
+// scope "Staffeln auswählen": choosing a season switches to it, the summary follows
+document.addEventListener("change", (e) => {
+  if (e.target.name === "staffel") {
+    const some = document.querySelector('input[name=umfang][value=some]');
+    if (some) some.checked = true;
+  }
+});
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-staffeln]");
+  if (!t) return;
+  const keep = t.dataset.staffeln.split(",");
+  document.querySelectorAll("input[name=staffel]").forEach((c) => { c.checked = keep.includes(c.value); });
+  document.querySelectorAll("input[name=staffel]")[0]?.dispatchEvent(new Event("change", { bubbles: true }));
+});
+document.addEventListener("htmx:sendError", () => {
+  const h = document.getElementById("hinweis");
+  if (h && !h.innerHTML) h.innerHTML = '<div class="toast bad" role="status"><span>Die Medienzentrale antwortet gerade nicht.</span></div>';
+});
+// a poster that cannot be loaded: the coloured tile with the title stays
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.remove(); }, true);

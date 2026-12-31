@@ -1,0 +1,5 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Meldungen</h1><p>Was bei deinen Wünschen passiert ist</p></div><a class="btn" href="/ich#meldungen">Einstellen, was gemeldet wird</a></div>
+{% if items %}<div class="card"><div class="lines">{% for m in items %}<div><p class="sub small">{{ ctx.view.ago(m.at) }}{% if not m.read %} {{ 'neu' }}{% endif %}</p>{% include 'meldung.html' %}</div>{% endfor %}</div></div>
+{% else %}<div class="card"><p>Noch keine Meldungen. Sobald etwas fertig ist oder hakt, steht es hier.</p></div>{% endif %}
+{% endblock %}

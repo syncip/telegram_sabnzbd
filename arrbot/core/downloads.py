@@ -61,6 +61,7 @@ class Item:
     owners: list[int] = field(default_factory=list)
     done: int = 0  # series with several downloads as one entry (combine): episodes ready / wanted
     want: int = 0
+    nzo: str = ""  # job id in SABnzbd
 
 
 @dataclass
@@ -211,6 +212,7 @@ async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_
                 it.state = IMPORTING  # left SABnzbd's queue: unpacking, Radarr/Sonarr have not noticed yet
             elif it.state == DOWNLOADING and q.get("timeleft"):
                 it.eta = f"noch {q['timeleft']}"
+            it.nzo = str(q.get("downloadId") or "")
             by_download[did] = it
             items.append(it)
 
@@ -220,7 +222,7 @@ async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_
             slot = sab_queue.slots.get(d.get("nzo") or "")
             if slot and d["nzo"] not in by_download:
                 it = Item(key=t.key, kind="movie" if t.service == "radarr" else "series", title=t.title,
-                          owners=list(t.chat_ids))
+                          owners=list(t.chat_ids), nzo=d["nzo"])
                 _from_slot(it, slot, sab_queue, now, tz)
                 items.append(it)
 

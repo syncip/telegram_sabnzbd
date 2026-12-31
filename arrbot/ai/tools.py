@@ -91,6 +91,8 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         self.running: dict[int, tuple[str, float]] = {}  # chat -> (tool, since)
         self.user_text: dict[int, str] = {}  # chat -> the message being answered (to check the AI's guesses)
         self.trace: dict[int, list[tuple[str, str | None, str]]] = {}
+        self._add_locks: dict[int, asyncio.Lock] = {}
+        self.event: Callable[[str, str], None] = lambda _key, _text: None  # history of a title, set by the hub
         self.autopilot: Any = None  # autopilot.Autopilot, set by the bot
 
     # ---- plumbing -------------------------------------------------------
@@ -456,6 +458,11 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         return counts
 
     async def _add(self, flow: Flow, approved: bool = False) -> None:
+        """One after the other per user: two wishes at the same moment must not both fit into the last free place."""
+        async with self._add_locks.setdefault(flow.chat_id, asyncio.Lock()):
+            await self._add_now(flow, approved)
+
+    async def _add_now(self, flow: Flow, approved: bool) -> None:
         c = flow.cand
         counts = {"filme": 1} if c.kind == "movie" else await self._series_counts(flow)
         if not approved:  # the admin said yes: no limit
@@ -481,6 +488,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                                      arr_id=movie["id"], release=rel[0])
                 await radarr.search(movie["id"])
             self.store.track("radarr", movie["id"], title, flow.chat_id)
+            self.event(f"radarr:{movie['id']}", "Gewünscht, Radarr sucht")
             self.store.record_request(flow.chat_id, "movie", title, c.ext_id)
             self._learn(flow.chat_id, "requested", "movie", movie, title)
         else:
@@ -490,6 +498,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             title = c.title or series["title"]
             self.store.track("sonarr", series["id"], title, flow.chat_id, seasons=flow.seasons,
                              promise=bool(flow.seasons) or flow.monitor != "future")
+            self.event(f"sonarr:{series['id']}", "Gewünscht, Sonarr sucht")
             self.store.record_request(flow.chat_id, "series", title, series.get("tmdbId"), c.ext_id)
             self._learn(flow.chat_id, "requested", "series", series, title)
         if self.users is not None:
@@ -964,6 +973,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                 note = ""
             await radarr.search(movie["id"])
             self.store.track("radarr", movie["id"], name, chat_id)
+            self.event(f"radarr:{movie['id']}", "Neue Suche gestartet")
             await self._added(chat_id, f"🔍 {name} (neue Suche)")
             off = " Er war nicht überwacht – jetzt schon, sonst lädt Radarr nichts." if was_off else ""
             return Final(f"🔍 Neue Suche für {name} gestartet.{off}{note} {promise(self.store, chat_id)}")
@@ -978,6 +988,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
                              "erschienene Folge; neue lädt Sonarr, sobald sie da sind.")
             return Final(f"👍 Bei {series['title']} fehlt keine bereits erschienene Folge – nichts zu suchen.")
         self.store.track("sonarr", series["id"], series["title"], chat_id, seasons=seasons)
+        self.event(f"sonarr:{series['id']}", f"Neue Suche nach {len(missing)} Folgen gestartet")
         await self._added(chat_id, f"🔍 {series['title']}{where} ({len(missing)} Folgen neu gesucht)")
         eps = manage._eps_text(missing)
         off = " Die Serie war nicht überwacht – jetzt schon, sonst lädt Sonarr nichts." if was_off else ""

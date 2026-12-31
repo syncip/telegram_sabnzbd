@@ -1,0 +1,15 @@
+{% macro badge(text, kind='') %}<span class="b {{ kind }}">{{ text }}</span>{% endmacro %}
+{% macro bar(pct, cls='') %}<div class="bar {{ cls }}" role="progressbar" aria-valuenow="{{ pct|round|int }}" aria-valuemin="0" aria-valuemax="100"><i style="width:{{ [[pct, 0]|max, 100]|min }}%"></i></div>{% endmacro %}
+{% macro cover(item, title) %}<div class="cover c{{ title|length % 5 }}"><span>{{ title }}</span>{% set p = poster(item) %}{% if p %}<img src="{{ p }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>{% endmacro %}
+{% macro search_btn(kind, id, cls='') %}<button type="button" class="{{ cls }}" hx-post="/suchen/{{ kind }}/{{ id }}">Jetzt suchen</button>{% endmacro %}
+{% macro quota_bars(quota) %}
+<div class="card"><h2>Dein Kontingent</h2>
+{% if quota %}{% for q in quota %}<div class="tight"><div class="row between"><span>{{ q.label }}</span><strong class="num">{{ q.used|num }} von {{ q.limit|num }}</strong></div>{{ bar(q.pct, 'thin full' if q.full else 'thin') }}</div>{% endfor %}
+{% else %}<p class="sub">Du hast keine Grenze.</p>{% endif %}</div>
+{% endmacro %}
+{% macro resolutions(res, cap, all) %}
+<fieldset><legend>Qualität</legend><div class="pick">{% for r in all %}<label><input type="radio" name="res" value="{{ r }}" {% if r == res %}checked{% endif %} {% if cap and r > cap %}disabled{% endif %}><span>{{ res_label(r) }}{% if cap and r > cap %}, für dich gesperrt{% endif %}</span></label>{% endfor %}</div></fieldset>
+{% endmacro %}
+{% macro sound_select(sound, sounds) %}
+<label class="f">Ton<select name="ton">{% for k, v in sounds.items() %}<option value="{{ k }}" {% if k == sound %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+{% endmacro %}

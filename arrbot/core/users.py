@@ -22,7 +22,7 @@ AI_KEYS = {"tag": "Anfragen pro Tag", "monat": "Anfragen pro Monat", "kosten": "
 DAYS_KEEP = 60
 WARN_AT = 0.8  # the admins hear about it when the bot's total use passes 80 % of a limit
 # What a user may add, per period: "filme_tag" = movies per day, "folgen_woche" = episodes per week, …
-TITLE_WHAT = {"filme": "Filme", "serien": "Serien", "staffeln": "Staffeln", "folgen": "Folgen"}
+TITLE_WHAT = {"filme": "Filme", "serien": "Serien", "staffeln": "Staffeln", "folgen": "Folgen", "buecher": "Bücher"}
 PERIODS = {"stunde": ("Stunde", 3600), "tag": ("Tag", 86400), "woche": ("Woche", 7 * 86400),
            "monat": ("Monat", 30 * 86400)}
 TITLE_KEYS = {f"{w}_{p}": f"{lw} pro {lp}" for w, lw in TITLE_WHAT.items() for p, (lp, _) in PERIODS.items()}
@@ -268,7 +268,7 @@ class UserStore:
 
     # ---- limits for titles ("3 Filme pro Tag") ------------------------------------------
     def title_limit(self, uid: int, now: datetime | None = None, **want: int) -> str | None:
-        """Reason text if uid may not add this now. want: filme / serien / staffeln / folgen counts."""
+        """Reason text if uid may not add this now. want: filme / serien / staffeln / folgen / buecher counts."""
         u = self.users.get(uid)
         if not u or u.role == ADMIN or "no_limits" in u.perms:
             return None
@@ -292,7 +292,7 @@ class UserStore:
                 return (f"Dein Limit ist erreicht: höchstens {limit:g} {label} (schon {used}). "
                         f"Wieder möglich in {_wait_text(wait)}.")
             return (f"Das sind {new} {TITLE_WHAT[what]} – dein Limit erlaubt gerade noch {int(limit - used)} "
-                    f"({limit:g} {label}). Weniger auswählen, z. B. nur eine Staffel?")
+                    f"({limit:g} {label})." + (" Weniger auswählen, z. B. nur eine Staffel?" if what in ("staffeln", "folgen") else ""))
         return None
 
     def record_adds(self, uid: int, now: datetime | None = None, **counts: int) -> None:

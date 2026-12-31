@@ -1,0 +1,6 @@
+<article class="stack" id="m{{ m.id }}"><p>{{ m.text|msg(m.style) }}</p>
+{% for f in m.files %}<p><a class="btn" href="/meldungen/{{ m.id }}/datei/{{ loop.index0 }}" download>{{ f[1] }} herunterladen</a></p>{% endfor %}
+{% if m.rows and not m.done %}<div class="row">{% for row in m.rows %}{% for label, data in row %}
+{% if data.startswith('https://') %}<a class="btn" href="{{ data }}" target="_blank" rel="noopener">{{ label|plain }}</a>
+{% elif label|plain %}<button type="button" hx-post="/meldungen/{{ m.id }}" hx-vals='{{ {"data": data}|tojson }}' hx-target="#m{{ m.id }}" hx-swap="outerHTML" hx-disabled-elt="closest .row">{{ label|plain }}</button>
+{% endif %}{% endfor %}{% endfor %}</div>{% endif %}</article>

@@ -81,7 +81,9 @@ class DiscoverTools:
         if sorry := too_many(asked_count(self.user_text.get(chat_id, ""))):
             text = sorry + "\n\n" + text
         if cands:
-            self._offer(chat_id, cands, "➕ Neu für euch:", suggest=True)
+            offer = self._offer(chat_id, cands, "➕ Neu für euch:", suggest=True)
+            offer.intro = f"Passt zu {self.users.name(chat_id)} und {self.users.name(other)}"
+            offer.tips = [f"Schon auf dem Server: {p.name}" for p in here[:3]]
         return Final(text)
 
     async def _t_wishlist(self, chat_id: int, action: str, kind: str | None = None, id: int | None = None,  # noqa: A002
@@ -382,6 +384,7 @@ class DiscoverTools:
             rt = runtimes.get((r.kind, r.tmdb_id))
             if rt and (sit or max_minutes):
                 why = (why + " · " if why else "") + (f"Folgen ~{rt} Min." if r.kind == "series" else f"{rt} Min.")
+            c.why = why
             if why:
                 lines.append(f"• {r.title}: {why}")
             elif sit:
@@ -399,7 +402,8 @@ class DiscoverTools:
         sorry = too_many(asked_count(self.user_text.get(chat_id, "")))
         text = "\n".join([*([sorry, ""] if sorry else []), intro, *lines, *([""] + tip_lines if tip_lines else []), "",
                           "Tippe einen Titel an, um ihn hinzuzufügen. 👎/👁 unter „Bewerten“."])
-        self._offer(chat_id, cands, text, suggest=True)
+        offer = self._offer(chat_id, cands, text, suggest=True)
+        offer.intro, offer.tips = intro, [t.removeprefix("📼 ") for t in tip_lines]
         return Final("")
 
     async def _calibrate(self, chat_id: int, kinds: list[str]) -> Final:

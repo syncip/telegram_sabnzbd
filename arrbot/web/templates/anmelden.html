@@ -1,0 +1,8 @@
+{% extends 'plain.html' %}{% block t %}Anmelden – Medienzentrale{% endblock %}
+{% block main %}<form class="card" method="post" action="/anmelden"><h1>Medienzentrale</h1>
+{% if error %}<p class="card bad" role="alert">{{ error }}</p>{% endif %}
+<input type="hidden" name="weiter" value="{{ weiter }}">
+<label class="f">Name<input name="login" value="{{ login }}" autocomplete="username" required autofocus maxlength="60"></label>
+<label class="f">Kennwort<input type="password" name="password" autocomplete="current-password" required maxlength="200"></label>
+<button class="main">Anmelden</button>
+<p class="sub small">Kennwort vergessen? Der Admin kann dir unter „Nutzer“ einen neuen Link geben.</p></form>{% endblock %}

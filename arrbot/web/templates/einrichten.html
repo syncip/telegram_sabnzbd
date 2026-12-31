@@ -1,0 +1,10 @@
+{% extends 'plain.html' %}{% block t %}Einrichten – Medienzentrale{% endblock %}
+{% block cls %}wide{% endblock %}
+{% block main %}<form class="card" method="post" action="/einrichten"><h1>Medienzentrale einrichten</h1>
+<p>Leg zuerst dein Admin-Konto an. Danach kommen die Einstellungen.</p>
+{% if adopted %}<p class="card" style="background:#DCEFE9;border-color:#A9D3C6;color:#0F463B">Aus der docker-compose.yml übernommen: {{ adopted|join(', ') }}.</p>{% endif %}
+{% if error %}<p class="card bad" role="alert">{{ error }}</p>{% endif %}
+<label class="f">Dein Name<input name="login" value="{{ login }}" autocomplete="username" required autofocus maxlength="40"></label>
+<label class="f">Kennwort<input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="200"><span class="sub">Mindestens 8 Zeichen</span></label>
+<label class="f">Kennwort noch einmal<input type="password" name="again" autocomplete="new-password" required maxlength="200"></label>
+<button class="main">Konto anlegen</button></form>{% endblock %}

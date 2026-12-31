@@ -20,7 +20,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ChatAction, ParseMode
-from telegram.error import BadRequest, Forbidden
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -38,6 +38,7 @@ from ..ai.llm import ToolCall
 from ..ai.tools import Final, Flow, Offer, View, mute
 from ..core import (activity, adminview as admin_view, approval, arrhealth, cleanup, debuglog, downloads, extras,
                     german, media, monthly, notify, profiles, stats)
+from ..config import WEB_ADMIN
 from ..core.hub import Hub, Rows, approval_rows, rating_rows
 from ..core.state import Tracked, utcnow
 from ..core.users import ADMIN, BLOCKED, PENDING, USER, limit_text, quality_label
@@ -1277,7 +1278,7 @@ def build_app(hub: Hub) -> Application:
                 note = f"✅ {name} ist freigegeben."
                 try:
                     await app.bot.send_message(uid, "🎉 Du bist freigeschaltet!\n\n" + HELP)
-                except (BadRequest, Forbidden):
+                except TelegramError:
                     pass
             elif action == "no":
                 users.set_role(uid, BLOCKED)
@@ -1442,12 +1443,12 @@ def build_app(hub: Hub) -> Application:
         name = "telegram"
 
         def reaches(self, uid: int) -> bool:
-            return uid > 0  # web-only accounts have negative ids
+            return 0 < uid < WEB_ADMIN  # web-only accounts lie above every Telegram id
 
         async def _try(self, uid: int, coro: Any) -> None:
             try:
                 await coro
-            except (BadRequest, Forbidden) as e:
+            except (TelegramError, RuntimeError) as e:  # RuntimeError: the bot is not connected yet
                 log.info("Nachricht an %s: %s", uid, e)
 
         async def send(self, uid: int, text: str, rows: Rows | None, style: str) -> None:

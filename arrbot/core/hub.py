@@ -34,7 +34,9 @@ from ..sources import newznab, plex
 from ..sources.arr import ArrError, Radarr, Sonarr
 from ..sources.sabnzbd import SABnzbd, SabError
 from ..sources.tmdb import TMDB
+from .accounts import Accounts
 from .clock import Clock
+from .db import Database
 from .profiles import ProfileStore
 from .state import Store, Tracked, utcnow
 from .tracker import Tracker
@@ -93,8 +95,10 @@ def approval_rows(pid: str) -> Rows:
 
 
 class Hub:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, db: Database | None = None):
+        """db: given by the web server, which keeps it open while the hub restarts with new settings."""
         self.cfg = cfg
+        self.db, self._own_db = db or Database(cfg.data_dir), db is None
         self.tz = tz = ZoneInfo(cfg.timezone)
         self.fronts: list[Front] = []
         self.telegram: Any = None  # the Telegram bot object, only for the health check
@@ -102,6 +106,7 @@ class Hub:
         self.background: set[asyncio.Task] = set()  # keeps running Plex links alive
         self.store = Store(cfg.data_dir)
         self.users = UserStore(cfg.data_dir, cfg.admin_id, cfg.allowed_users)
+        self.accounts = Accounts(self.db, self.users)
         self.radarr = Radarr(cfg.radarr) if cfg.radarr else None
         self.sonarr = Sonarr(cfg.sonarr) if cfg.sonarr else None
         self.sab = SABnzbd(cfg.sabnzbd_url, cfg.sabnzbd_api_key) if cfg.sabnzbd_url and cfg.sabnzbd_api_key else None
@@ -113,7 +118,7 @@ class Hub:
         self.indexer = (newznab.Newznab(cfg.indexer_url, cfg.indexer_api_key)
                         if cfg.indexer_url and cfg.indexer_api_key else None)
         self.pilot = (autopilot.Autopilot(self.store, self.radarr, self.sonarr, self.sab, self.indexer,
-                                          cfg.no_release_minutes > 0) if cfg.autopilot else None)
+                                          cfg.no_release_minutes > 0, cfg.search_plan, cfg.search_rare_days) if cfg.autopilot else None)
         tools.autopilot = self.pilot
         if cfg.chaptarr:
             from .books import BookFormats, BookHistory, PendingBooks
@@ -169,6 +174,7 @@ class Hub:
                                sab=self.sab, tz=tz, hint=self.no_release_hint, pilot=self.pilot)
         self.tracker.is_admin = self.users.is_admin
         self.tracker.live = self.started
+        self.tracker.event = tools.event = self.db.event
         self.diagnosed: dict[str, float] = {}  # key -> when last explained (several commands per request)
         # "only in Korean": offer, wanted resolution
         self.lang_offers: dict[str, tuple[langpick.LangOffer, int]] = {}
@@ -178,6 +184,7 @@ class Hub:
         if (pilot := self.pilot) is not None:
             pilot.tell = lambda t, text, kind: self.tracker._notify(t, text, kind=kind)
             pilot.answer = lambda t, text, kind: self.tracker._notify(t, text, kind=kind, only=list(t.promised))
+            pilot.event = self.pilot_event
             pilot.nothing, pilot.judge, pilot.german_title = self.pilot_nothing, self.pilot_judge, self.pilot_title
             pilot.max_gb, pilot.problem, pilot.solved = self.pilot_max_gb, self.pilot_problem, self.inbox.resolve
         self.monitor = health.Monitor()
@@ -248,6 +255,8 @@ class Hub:
                    self.wishes, self.tools.recipes, self.shield):
             if close := getattr(db, "close", None):
                 close()
+        if self._own_db:
+            self.db.close()
 
     def run_later(self, coro: Any) -> asyncio.Task:
         """Work that goes on after the answer (kept, so it is not garbage collected)."""
@@ -377,6 +386,7 @@ class Hub:
         self.sites.forget(uid)
         self.wishes.forget(uid)
         self.shield.forget(uid)
+        self.accounts.forget(uid)
 
     def on_role(self, uid: int, old: str | None, new: str) -> None:
         self.shield.forget(uid)  # a fresh start after unblocking
@@ -582,6 +592,26 @@ class Hub:
                     self.lang_offers.pop(next(iter(self.lang_offers)))
                 buttons = [(offer.button(lbl), f"n:lg:{oid}:{j}") for j, lbl in enumerate(offer.groups)] + base
             await self.tracker.tell(chat, text, buttons, kind="nothing")
+
+    def pilot_event(self, t: Tracked, r: autopilot.Result) -> None:
+        """One line about this try for the history of the title."""
+        svc = "Radarr" if t.service == "radarr" else "Sonarr"
+        if r.status == "nothing":
+            n = len(r.releases)
+            text = (f"{n} Version{'en' if n != 1 else ''} gefunden, keine passt" if n else "Auf keinem Indexer gefunden")
+            if r.names:
+                text += ", auch direkt beim Indexer nicht"
+        elif r.status == "early":
+            text = "Noch nicht erschienen" + (f", erwartet ab {date.fromisoformat(r.note):%d.%m.%Y}" if r.note else "")
+        elif r.status == "error":
+            text = f"{svc} oder die Indexer haben nicht geantwortet"
+        elif r.status == "complete" and r.note == "nicht überwacht":
+            text = f"In {svc} nicht überwacht, darum wird nichts geladen"
+        elif r.status == "grabbed":
+            text = "Passende Version gefunden, Download gestartet"
+        else:
+            return
+        self.db.event(t.key, text)
 
     async def pilot_judge(self, chat: int, question: str) -> str:
         if self.users.blocked_by_limit(chat):

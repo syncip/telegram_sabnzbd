@@ -1,0 +1,8 @@
+<div class="card"><h2>{{ 'Schon da' if s.there else 'Das wird geladen' }}</h2>
+{% if s.there %}<p>{{ s.there }}</p>{% if h.lib_id %}<a class="btn" href="/titel/{{ h.kind }}/{{ h.lib_id }}">Ansehen</a>{% endif %}
+{% else %}<div class="tight"><strong>{{ h.title }}</strong>{% if s.scope %}<span>{{ s.scope }}</span>{% endif %}{% if s.quality %}<span>{{ s.quality }}{% if s.size %}, {{ s.size }}{% endif %}</span>{% endif %}{% if s.profile %}<span class="sub small">Profil {{ s.profile }}{% if s.creates %}, wird dafür neu angelegt{% endif %}</span>{% endif %}</div>
+{% if s.error %}<p class="card bad">{{ s.error }}</p>{% endif %}
+{% if s.over %}<div class="card bad"><p>{{ s.over }}</p>{% if s.first %}<button type="button" data-staffeln="{{ s.first|join(',') }}">Nur {{ 'die erste' if s.first|length == 1 else 'die ersten %s'|format(s.first|length) }} nehmen</button>{% endif %}</div>{% endif %}
+{% if s.held and s.ok %}<p class="b warn" style="white-space:normal">Der Admin muss diesen Wunsch erst freigeben.</p>{% endif %}
+<button class="main" {% if not s.ok %}disabled{% endif %}>Wünschen<span class="wait"> …</span></button>{% endif %}</div>
+{% if quota %}{% import '_m.html' as m with context %}{{ m.quota_bars(quota) }}{% endif %}

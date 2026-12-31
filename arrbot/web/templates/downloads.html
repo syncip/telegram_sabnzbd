@@ -1,0 +1,4 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Downloads</h1><p>Vom Laden bis zum Einsortieren in die Bibliothek</p></div></div>
+<div hx-get="/teil/downloads" hx-trigger="every 4s, neu from:body" hx-target="this" style="display:contents">{% include 'downloads_teil.html' %}</div>
+{% endblock %}

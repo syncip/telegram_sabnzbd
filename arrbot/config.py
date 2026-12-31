@@ -3,16 +3,45 @@
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-def _env(name: str, default: str | None = None, required: bool = False) -> str | None:
-    value = os.environ.get(name, default)
-    if value is not None:
-        value = value.strip()
-    if required and not value:
-        raise SystemExit(f"Umgebungsvariable {name} fehlt (in docker-compose.yml unter environment eintragen).")
-    return value or None
+class _Env:
+    """Settings by name. lenient (with the web page on): what is missing or wrong becomes a note for the setup page
+    instead of ending the program."""
+
+    def __init__(self, values: Mapping[str, str], lenient: bool):
+        self.values, self.lenient, self.problems, self.gaps = values, lenient, [], []
+
+    def __call__(self, name: str, default: str | None = None, required: bool = False) -> str | None:
+        value = self.values.get(name, default)
+        if value is not None:
+            value = value.strip()
+        if required and not value:
+            self.fail(f"Umgebungsvariable {name} fehlt (in docker-compose.yml unter environment eintragen).")
+        return value or None
+
+    def number(self, name: str, default: int) -> int:
+        raw = self(name, str(default)) or str(default)
+        try:
+            return int(raw)
+        except ValueError:
+            self.fail(f"{name} muss eine Zahl sein, nicht {raw!r}.")
+            return default
+
+    def fail(self, text: str) -> None:
+        if not self.lenient:
+            raise SystemExit(text)
+        self.problems.append(text)
+
+    def gap(self, text: str, friendly: str) -> None:
+        """Something is not set up yet: the web page says it in its own words and still saves everything else."""
+        if not self.lenient:
+            raise SystemExit(text)
+        self.gaps.append(friendly)
 
 
 def _int_list(raw: str | None) -> set[int]:
@@ -79,7 +108,15 @@ class Config:
     quiet_admin: bool = True  # admin notices once a day, only what the bot cannot solve
     indexer_url: str | None = None  # 🗺 direct search on a Newznab indexer (Treasure Maps …)
     indexer_api_key: str | None = None
-    extra: dict = field(default_factory=dict)
+    jellyfin_url: str | None = None
+    jellyfin_api_key: str | None = None
+    # 🤖 Autopilot: minutes between the tries (the last one repeats); after 30 tries only every … days
+    search_plan: list[int] = field(default_factory=lambda: [30, 120, 360, 720, 1440])
+    search_rare_days: int = 3
+    bot_on: bool = True  # the Telegram bot runs too (needs a token)
+    web_url: str = ""  # address of the web page as the users open it, for links in messages
+    problems: list[str] = field(default_factory=list)  # what is wrong (web page on)
+    gaps: list[str] = field(default_factory=list)  # what is not set up yet
 
 
 RECIPE_MODELS = {"openai": "gpt-6.1-terra"}  # others: the configured model
@@ -100,16 +137,47 @@ KEY_VARS = {
 }
 
 
-def load_config() -> Config:
+WEB_ADMIN = 9_000_000_000_000_000  # uid of an admin without Telegram; other web-only users come after it
+
+
+def on(raw: str | None) -> bool:
+    return (raw or "1").strip().lower() not in ("0", "false", "nein", "aus", "off", "no")
+
+
+def web_on(env: Mapping[str, str] | None = None) -> bool:
+    return on((os.environ if env is None else env).get("WEB"))
+
+
+def parse_plan(raw: str | None) -> list[int]:
+    """"30 Min, 2 Std, 1 Tag" -> [30, 120, 1440]. A bare number is minutes. ValueError if there is anything else."""
+    out = []
+    for part in (raw or "").replace(";", ",").split(","):
+        if not part.strip():
+            continue
+        m = re.fullmatch(r"\s*(\d+)\s*(m|min|minuten?|h|std\.?|stunden?|d|tage?)?\s*", part, re.I)
+        if not m:
+            raise ValueError(f"„{part.strip()}“ verstehe ich nicht. Beispiel: 30 Min, 2 Std, 6 Std, 24 Std")
+        unit = (m[2] or "m").lower()[0]
+        out.append(int(m[1]) * {"m": 1, "h": 60, "s": 60}.get(unit, 1440))
+    if any(x < 10 for x in out):
+        raise ValueError("Kürzer als 10 Minuten geht nicht, sonst sperren die Indexer.")
+    return out or [30, 120, 360, 720, 1440]
+
+
+def load_config(env: Mapping[str, str] | None = None, lenient: bool = False) -> Config:
+    """env: the merged settings (web page over environment variables); default: the environment alone."""
+    _env = _Env(os.environ if env is None else env, lenient)
     provider = (_env("LLM_PROVIDER", "gemini") or "gemini").lower()
     if provider not in DEFAULT_MODELS:
-        raise SystemExit(f"LLM_PROVIDER muss gemini, anthropic oder openai sein, nicht {provider!r}.")
+        _env.fail(f"LLM_PROVIDER muss gemini, anthropic oder openai sein, nicht {provider!r}.")
+        provider = "gemini"
 
     api_key = _env("LLM_API_KEY") or _env(KEY_VARS[provider])
     base_url = _env("LLM_BASE_URL")
     if not api_key and not (provider == "openai" and base_url):
         # OpenAI-compatible local servers (Ollama, LM Studio) often need no key.
-        raise SystemExit(f"API-Key fehlt: setze LLM_API_KEY oder {KEY_VARS[provider]}.")
+        _env.gap(f"API-Key fehlt: setze LLM_API_KEY oder {KEY_VARS[provider]}.",
+                 "Noch ohne KI: Titel lassen sich suchen und wünschen, freie Sätze und Vorschläge erst mit einem Schlüssel.")
 
     llm = LLMConfig(
         provider=provider,
@@ -134,66 +202,97 @@ def load_config() -> Config:
 
     radarr, sonarr = arr("RADARR"), arr("SONARR")
     if not radarr and not sonarr:
-        raise SystemExit("Mindestens RADARR_URL/RADARR_API_KEY oder SONARR_URL/SONARR_API_KEY setzen.")
+        _env.gap("Mindestens RADARR_URL/RADARR_API_KEY oder SONARR_URL/SONARR_API_KEY setzen.",
+                 "Radarr und Sonarr sind noch nicht verbunden. Trag mindestens eines von beiden ein.")
 
-    allowed = _int_list(_env("ALLOWED_USER_IDS"))
+    try:
+        allowed = _int_list(_env("ALLOWED_USER_IDS"))
+    except ValueError:
+        _env.fail("ALLOWED_USER_IDS: nur Telegram-IDs (Zahlen), mit Komma getrennt.")
+        allowed = set()
     admin_raw = _env("ADMIN_USER_ID")
+    if admin_raw and not admin_raw.isdigit():
+        _env.fail("ADMIN_USER_ID muss deine Telegram-ID sein (eine Zahl).")
+        admin_raw = None
     if admin_raw:
         admin_id = int(admin_raw)
     elif len(allowed) == 1:
         admin_id = next(iter(allowed))  # older setups: the single allowed user becomes admin
     else:
-        raise SystemExit(
-            "ADMIN_USER_ID fehlt. Trag deine Telegram-ID ein (z. B. über @userinfobot herausfinden). "
-            "Weitere Nutzer gibst du dann im Bot frei."
-        )
+        admin_id = WEB_ADMIN
+        if not lenient or _env("TELEGRAM_BOT_TOKEN"):
+            _env.fail("ADMIN_USER_ID fehlt. Trag deine Telegram-ID ein (z. B. über @userinfobot herausfinden). "
+                      "Weitere Nutzer gibst du dann im Bot frei.")
 
     sab_url, sab_key = _env("SABNZBD_URL"), _env("SABNZBD_API_KEY")
     if bool(sab_url) != bool(sab_key):
-        raise SystemExit("Für SABnzbd bitte SABNZBD_URL und SABNZBD_API_KEY beide setzen (oder beide leer).")
+        if sab_key or not lenient:  # the address alone is only the default of docker-compose.yml
+            _env.fail("Für SABnzbd bitte SABNZBD_URL und SABNZBD_API_KEY beide setzen (oder beide leer).")
+        sab_url = sab_key = None
 
-    autopilot = (_env("AUTOPILOT", "1") or "1").lower() not in ("0", "false", "nein", "aus", "off")
+    autopilot = on(_env("AUTOPILOT"))
     ix_url, ix_key = _env("INDEXER_URL"), _env("INDEXER_API_KEY")
     if bool(ix_url) != bool(ix_key):
-        raise SystemExit("Für die Direktsuche bitte INDEXER_URL und INDEXER_API_KEY beide setzen (oder beide leer).")
+        _env.fail("Für die Direktsuche bitte INDEXER_URL und INDEXER_API_KEY beide setzen (oder beide leer).")
+        ix_url = ix_key = None
     if ix_url and not ix_url.startswith(("http://", "https://")):
         ix_url = "https://" + ix_url
+
+    try:
+        plan = parse_plan(_env("SEARCH_PLAN"))
+    except ValueError as e:
+        _env.fail(f"SEARCH_PLAN: {e}")
+        plan = parse_plan(None)
+    tz = _env("TZ", "Europe/Berlin") or "Europe/Berlin"
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        _env.fail(f"Zeitzone {tz!r} gibt es nicht. Beispiel: Europe/Berlin")
+        tz = "Europe/Berlin"
 
     return Config(
         autopilot=autopilot,
         quiet_admin=(_env("ADMIN_NOTICES", "ruhig") or "ruhig").lower() not in ("alles", "alle", "all", "sofort"),
         indexer_url=ix_url,
         indexer_api_key=ix_key,
-        telegram_token=_env("TELEGRAM_BOT_TOKEN", required=True),  # type: ignore[arg-type]
+        telegram_token=_env("TELEGRAM_BOT_TOKEN", required=not lenient) or "",
         admin_id=admin_id,
         allowed_users=allowed,
         sabnzbd_url=sab_url,
         sabnzbd_api_key=sab_key,
-        timezone=_env("TZ", "Europe/Berlin"),  # type: ignore[arg-type]
+        timezone=tz,
         tmdb_api_key=_env("TMDB_API_KEY"),
         plex_url=_env("PLEX_URL"),
-        disk_warn_gb=int(_env("DISK_WARN_GB", "50")),  # type: ignore[arg-type]
-        unwatched_days=int(_env("UNWATCHED_DAYS", "180")),  # type: ignore[arg-type]
+        jellyfin_url=(_env("JELLYFIN_URL") or "").rstrip("/") or None,
+        jellyfin_api_key=_env("JELLYFIN_API_KEY"),
+        disk_warn_gb=_env.number("DISK_WARN_GB", 50),
+        unwatched_days=_env.number("UNWATCHED_DAYS", 180),
         media_paths=_env("MEDIA_PATHS"),
         listen_api_key=_env("LISTEN_API_KEY") or (llm.api_key if llm.provider == "openai" else None),
-        site_hours=int(_env("SITE_CHECK_HOURS", "6")),  # type: ignore[arg-type]
-        monitor_minutes=int(_env("MONITOR_MINUTES", "5")),  # type: ignore[arg-type]
+        site_hours=_env.number("SITE_CHECK_HOURS", 6),
+        monitor_minutes=_env.number("MONITOR_MINUTES", 5),
         update_repo=_env("UPDATE_REPO", "syncip/telegram_sabnzbd") or "",  # type: ignore[arg-type]
         update_token=_env("UPDATE_TOKEN"),
-        spam_check=(_env("SPAM_CHECK", "1") or "1").lower() not in ("0", "false", "nein", "aus", "off"),
+        spam_check=on(_env("SPAM_CHECK")),
         recipe_reasoning=(_env("RECIPE_REASONING") or RECIPE_REASONING_DEFAULT.get(llm.provider, "")).lower(),
         recipe_model=_env("RECIPE_MODEL") or RECIPE_MODELS.get(llm.provider, llm.model),
         chaptarr=arr("CHAPTARR"),
         book_paths=_env("BOOK_PATHS"),
-        book_max_mb=int(_env("BOOK_MAX_MB", "50")),  # type: ignore[arg-type]
+        book_max_mb=_env.number("BOOK_MAX_MB", 50),
         llm=llm,
         radarr=radarr,
         sonarr=sonarr,
-        poll_interval=int(_env("POLL_INTERVAL_SECONDS", "60")),  # type: ignore[arg-type]
-        no_release_minutes=int(_env("NO_RELEASE_NOTICE_MINUTES", "30")),  # type: ignore[arg-type]
-        track_days=int(_env("TRACK_DAYS", "30")),  # type: ignore[arg-type]
-        history_idle_minutes=int(_env("CONVERSATION_IDLE_MINUTES", "30")),  # type: ignore[arg-type]
+        poll_interval=_env.number("POLL_INTERVAL_SECONDS", 60),
+        no_release_minutes=_env.number("NO_RELEASE_NOTICE_MINUTES", 30),
+        track_days=_env.number("TRACK_DAYS", 30),
+        history_idle_minutes=_env.number("CONVERSATION_IDLE_MINUTES", 30),
         minimum_availability=_env("RADARR_MINIMUM_AVAILABILITY", "released"),  # type: ignore[arg-type]
-        quality_prompt_seconds=int(_env("QUALITY_PROMPT_SECONDS", "60")),  # type: ignore[arg-type]
+        quality_prompt_seconds=_env.number("QUALITY_PROMPT_SECONDS", 60),
         data_dir=_env("DATA_DIR", "/data"),  # type: ignore[arg-type]
+        search_plan=plan,
+        search_rare_days=max(1, _env.number("SEARCH_RARE_DAYS", 3)),
+        bot_on=on(_env("TELEGRAM")),
+        web_url=(_env("WEB_URL") or "").rstrip("/"),
+        problems=_env.problems,
+        gaps=_env.gaps,
     )

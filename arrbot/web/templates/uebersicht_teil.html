@@ -1,0 +1,26 @@
+{% import '_m.html' as m with context %}
+{% for p in site_problems %}<div class="card warn"><div class="row between"><span>{{ p }}</span><a href="/einstellungen">Zu den Einstellungen</a></div></div>{% endfor %}
+{% if telegram_error %}<div class="card warn"><p>{{ telegram_error }}</p></div>{% endif %}
+{% for e in errors %}<div class="card bad"><p>{{ e }} Angezeigt wird, was die anderen Dienste melden.</p></div>{% endfor %}
+<div class="tiles">
+<a class="tile y" href="/wuensche?stand=sucht"><b class="num">{{ count.sucht }}</b>werden gesucht</a>
+<a class="tile l" href="/downloads"><b class="num">{{ count.laedt }}</b>werden geladen</a>
+<a class="tile" href="/wuensche?stand=kommt"><b class="num">{{ count.kommt }}</b>noch nicht erschienen</a>
+<a class="tile r" href="{{ '/meldungen' if boxes else '/wuensche?stand=problem' }}"><b class="num">{{ need }}</b>{{ 'braucht' if need == 1 else 'brauchen' }} dich</a>
+<a class="tile g" href="/downloads#fertig"><b class="num">{{ arrived|length }}</b>heute angekommen</a>
+</div>
+{% if boxes or problems %}<section class="card"><h2>Braucht dich</h2><div class="lines">
+{% for m in boxes %}<div>{% include 'meldung.html' %}</div>{% endfor %}
+{% for w in problems %}<div class="row between"><div class="grow"><a class="name" href="/titel/{{ w.kind }}/{{ w.arr_id }}"><strong>{{ w.title }}</strong></a><p class="sub">{{ w.why }}</p></div>{{ m.search_btn(w.kind, w.arr_id) }}</div>{% endfor %}
+</div></section>{% endif %}
+<section class="card flush"><div class="title"><h2>Suchfahrplan</h2><a href="/wuensche">Alle Wünsche</a></div>
+{% if plan %}<div class="scroll"><table><thead><tr><th>Nächste Suche</th><th>Titel</th><th>Art</th><th>Bisher</th><th></th></tr></thead><tbody>
+{% for w in plan %}<tr><td class="nowrap num"><strong>{{ ctx.view.when(w.next_try) or 'bei neuen Uploads' }}</strong></td><td><a class="name" href="/titel/{{ w.kind }}/{{ w.arr_id }}">{{ w.title }}</a><br><span class="sub small">{{ w.why|plain }}{% if names(w.owners) %}, für {{ names(w.owners) }}{% endif %}</span></td><td class="nowrap">{{ w.what }}</td><td class="nowrap num">{{ w.tries }} Versuch{{ '' if w.tries == 1 else 'e' }}</td><td class="right">{{ m.search_btn(w.kind, w.arr_id, 'small-btn') }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="sub" style="padding:0 22px 20px">Es wird gerade nichts gesucht.</p>{% endif %}</section>
+<div class="grid2">
+<section class="card"><div class="title"><h2>Lädt gerade</h2><a href="/downloads">Downloads</a></div>
+{% for i in active %}<div class="tight"><div class="row between"><strong>{{ i.title }}{% if i.episodes|length == 1 %} {{ i.episodes[0] }}{% elif i.episodes %}, {{ i.episodes|length }} Folgen{% endif %}</strong><span class="num">{{ (100 if i.state == 'importing' else i.pct or 0)|round|int }} %</span></div>{{ m.bar(100 if i.state == 'importing' else i.pct or 0) }}<span class="sub small">{{ 'wird einsortiert' if i.state == 'importing' else i.eta or 'lädt' }}</span></div>
+{% else %}<p class="sub">Gerade lädt nichts.</p>{% endfor %}</section>
+<section class="card"><h2>Heute angekommen</h2>{% for f in arrived[:6] %}<div class="row between"><strong>{{ f.title }}</strong><span class="sub num">{{ ctx.view.ago(f.at)|replace('heute ', '') }} Uhr</span></div>{% else %}<p class="sub">Heute noch nichts.</p>{% endfor %}</section>
+<section class="card"><div class="title"><h2>Als Nächstes erwartet</h2><a href="/kalender">Kalender</a></div>{% for w in coming %}<div class="row between"><a class="name" href="/titel/{{ w.kind }}/{{ w.arr_id }}">{{ w.title }}</a><span class="sub">{{ ctx.view.long(w.day) or 'Termin offen' }}</span></div>{% else %}<p class="sub">Keine offenen Termine.</p>{% endfor %}</section>
+</div>

@@ -469,15 +469,20 @@ class BookTools:
                         self._offer_other_format(chat_id, hit, fmt)
                     return f"📚 Hier ist „{name}“." + (f"\n⚠️ {problems[0]}" if problems else "")
                 return f"⚠️ „{name}“ ist da, aber ich kann es nicht schicken: {problems[0]}"
-        else:
+        await self._check_title_limit(chat_id, buecher=1)
+        if not book_id:
             book_id = await self.chaptarr.add(hit)
             if book_id is None:
+                if self.users is not None:
+                    self.users.record_adds(chat_id, buecher=1)
                 if self.books is not None:
                     ref = {k: hit.get(k) for k in ("title", "titleSlug", "foreignBookId") if hit.get(k)}
                     self.books.add(0, chat_id, name, fmt or "", ref)
                 return (f"⏳ „{name}“ bereitet Chaptarr gerade noch vor (die Buchdaten werden erst geladen). "
                         "Ich bleibe dran: sobald es drin ist, wird gesucht und ich schicke es dir.")
         await self.chaptarr.want(book_id)
+        if self.users is not None:
+            self.users.record_adds(chat_id, buecher=1)
         if self.books is not None:
             self.books.add(book_id, chat_id, name, fmt or "")
         await self._added(chat_id, f"📚 {name}")
@@ -576,7 +581,7 @@ class BookTools:
                     out.append((p.chat_id, f"🔍 „{p.title}“ finde ich gerade nirgends. Ich suche {books.WAIT_DAYS} Tage "
                                            "lang weiter und schicke es dir, sobald es da ist.", []))
                 if nzo is None:
-                    wait = autopilot.RETRY[min(p.tries, len(autopilot.RETRY) - 1)]
+                    wait = self.autopilot.pause_after(p.tries).total_seconds() / 60
                     p.tries += 1
                 elif nzo:
                     p.nzo = nzo

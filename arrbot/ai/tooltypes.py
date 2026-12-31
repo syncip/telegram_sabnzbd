@@ -66,6 +66,7 @@ class Candidate:
     rating: float | None = None  # set for suggestions
     tmdb_id: int | None = None  # suggestions: for "nichts davon"
     genres: list[str] = field(default_factory=list)  # suggestions: German genre names
+    why: str = ""  # suggestions: reason, shown by the web page
 
     @property
     def label(self) -> str:
@@ -107,6 +108,8 @@ class Offer:
     calibrate: bool = False  # quick start: 👍/👎 per title, then "Fertig"
     mode: str = ""  # "rate": buttons 👎/👁 per title instead of "add"
     hidden: list[int] = field(default_factory=list)  # titles already rated (button gone)
+    intro: str = ""  # suggestions: the first line and the tips from the server, for the web page
+    tips: list[str] = field(default_factory=list)
 
 
 def DownloadsView(chat_id: int, finished: bool = False) -> "View":  # noqa: N802 - kept for readability
