@@ -19,7 +19,8 @@ from pathlib import Path
 
 from .media import Report, Title, size_text
 
-WHAT = {"watched": "von allen gesehen", "unwatched": "nie angeschaut"}
+WHAT = {"watched": "von allen gesehen", "unwatched": "nie angeschaut", "stale": "lange nicht angeschaut"}
+MAX_LISTED = 50  # titles per question: only what was shown is deleted
 KIND = {"movie": "Filme", "series": "Serien", "all": "Filme und Serien"}
 
 
@@ -34,7 +35,7 @@ class Rule:
 
     @property
     def text(self) -> str:
-        when = "seit dem letzten Anschauen" if self.what == "watched" else "auf dem Server"
+        when = "seit dem letzten Anschauen" if self.what != "unwatched" else "auf dem Server"
         out = f"{KIND[self.kind]}, {WHAT[self.what]}, nach {self.days} Tagen {when}"
         if self.low_space_gb:
             out += f", nur wenn unter {self.low_space_gb} GB frei"
@@ -79,6 +80,10 @@ class RuleStore:
         with self._lock, self._db:
             return self._db.execute("DELETE FROM cleanup_rules WHERE id=?", (rule_id,)).rowcount > 0
 
+    def set_auto(self, rule_id: int, on: bool) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE cleanup_rules SET auto=? WHERE id=?", (int(on), rule_id))
+
     def keep(self, service: str, arr_id: int, title: str = "") -> None:
         with self._lock, self._db:
             self._db.execute("INSERT OR REPLACE INTO cleanup_keep VALUES (?,?,?)", (service, arr_id, title))
@@ -116,7 +121,7 @@ def matches(rule: Rule, report: Report, kept: set[tuple[str, int]], now: datetim
         items = [t for t in report.section("watched")
                  if (seen := t.last_viewed or t.added) is None or seen < now - timedelta(days=rule.days)]
     else:
-        items = report.section("unwatched", rule.days)
+        items = report.section(rule.what, rule.days)
     return [t for t in items if (rule.kind == "all" or t.kind == rule.kind) and (t.service, t.arr_id) not in kept]
 
 
@@ -133,9 +138,9 @@ def render_hits(rule: Rule, hits: list[Title], deleted: bool = False) -> tuple[s
     head = f"🧹 Regel {rule.id}: {rule.text}\n"
     head += (f"🗑 Gelöscht: {len(hits)} Titel, {size_text(size)} frei" if deleted
              else f"{len(hits)} Titel passen · zusammen {size_text(size)}")
-    lines = [head] + [f"{'🎬' if t.kind == 'movie' else '📺'} {t.name} · {size_text(t.size)}" for t in hits[:15]]
-    if len(hits) > 15:
-        lines.append(f"… und {len(hits) - 15} weitere")
+    lines = [head] + [f"{'🎬' if t.kind == 'movie' else '📺'} {t.name} · {size_text(t.size)}" for t in hits[:MAX_LISTED]]
+    if len(hits) > MAX_LISTED:
+        lines.append(f"… und {len(hits) - MAX_LISTED} weitere")
     if deleted:
         return "\n".join(lines), []
     buttons = [(f"🗑 Alle {len(hits)} löschen ({size_text(size)})", f"c:all:{rule.id}")]

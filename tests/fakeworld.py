@@ -702,7 +702,7 @@ class FakeWorld:
                     if not x.get("jelly"):
                         continue
                     pm = self._plex_movie(t, x, tok)
-                    src = [{"Id": f"m{t}-{i}", "Size": md["Part"][0]["size"], "Path": md["Part"][0]["file"], "MediaStreams": streams(
+                    src = [{"Id": f"m{t}-{i}", "RunTimeTicks": 60_000_000_000, "Size": md["Part"][0]["size"], "Path": md["Part"][0]["file"], "MediaStreams": streams(
                         x if i == 0 else {**x, "res": 720})} for i, md in enumerate(pm["Media"])]
                     out.append({"Id": f"m{t}", "Type": "Movie", "Name": pm["title"], "ProductionYear": pm["year"], "ProviderIds": {"Tmdb": str(t)},
                                 "DateCreated": datetime.fromtimestamp(x["added"], timezone.utc).isoformat(), "MediaSources": src,

@@ -118,6 +118,12 @@ class Report:
             cutoff = self.made - timedelta(days=days)
             return sorted((x for x in t if x.files and x.in_plex and x.added and x.added < cutoff and not x.started_by),
                           key=lambda x: -x.size)
+        if name == "stale":  # watched once, by nobody for a long time
+            if self.failed:
+                return []
+            cutoff = self.made - timedelta(days=days)
+            return sorted((x for x in t if x.files and x.in_plex and x.last_viewed and x.last_viewed < cutoff
+                           and x.added and x.added < cutoff), key=lambda x: -x.size)
         raise ValueError(name)
 
 

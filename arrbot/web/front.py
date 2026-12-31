@@ -159,6 +159,13 @@ async def press(hub: Hub, uid: int, data: str) -> tuple[str, Rows]:
         svc = hub.arr_services.get(parts[1])
         return (await arrhealth.add_subcategories(svc, int(parts[2])) if svc else ""), []
     if kind == "c":
+        if not admin:
+            return "Nur für Admins.", []
+        if parts[0] == "all":
+            return await hub.cleanup_apply(int(parts[1])), []
+        if parts[0] == "keep":
+            hub.rules.keep(parts[1], int(parts[2]), await hub.title_of(parts[1], int(parts[2])))
+            return "Bleibt für immer.", []
         return "Das geht jetzt unter „Aufräumen“.", []
     return "", []
 

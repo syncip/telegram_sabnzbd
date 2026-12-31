@@ -58,7 +58,7 @@ def norm_language(x: Any) -> str | None:
 @dataclass
 class Version:
     rating_key: str  # the Plex title it belongs to
-    media_id: int
+    media_id: int | str  # Jellyfin has letters in it
     title: str
     file: str
     size: int
@@ -124,7 +124,7 @@ def versions_of(meta: dict) -> list[Version]:
                     code = norm_language(st.get("languageCode") or st.get("language"))
                     if code and code not in langs:
                         langs.append(code)
-        out.append(Version(str(meta.get("ratingKey")), int(m.get("id") or 0), meta.get("title") or "?",
+        out.append(Version(str(meta.get("ratingKey")), m.get("id") or 0, meta.get("title") or "?",
                            (parts[0].get("file") or "") if parts else "", sum(int(p.get("size") or 0) for p in parts),
                            int(m.get("duration") or meta.get("duration") or 0), norm_resolution(m.get("videoResolution")),
                            int(m.get("bitrate") or 0), langs))
@@ -187,7 +187,7 @@ def find(metas: list[dict], prefs: dict) -> DupeJob:
             tm = next((str(x.get("id"))[7:] for x in g[0].get("Guid") or [] if str(x.get("id", "")).startswith("tmdb://")), None)
             ext = ("movie", int(tm)) if tm and tm.isdigit() else None
         for v in vs:
-            if v is best:
+            if v is best or (v.file and v.file == best.file):  # the same file in two libraries: deleting one would delete both
                 continue
             sim = similarity(best, v)
             if sim >= threshold:

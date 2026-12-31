@@ -864,19 +864,11 @@ def build_app(hub: Hub) -> Application:
             if not await hub.run_cleanup(query.message.chat_id):
                 await app.bot.send_message(query.message.chat_id, "🧹 Keine Regel trifft gerade etwas. 👍")
         elif action == "keep":
-            rules.keep(parts[2], int(parts[3]))
+            rules.keep(parts[2], int(parts[3]), await hub.title_of(parts[2], int(parts[3])))
             await query.answer("🛡 Wird nie automatisch gelöscht.")
         elif action == "all":
-            rule = next((r for r in rules.rules() if r.id == int(parts[2])), None)
-            if not rule:
-                await query.answer("Die Regel gibt es nicht mehr.", show_alert=True)
-                return
             await query.answer("Lösche …")
-            hits = await hub.cleanup_hits(rule, fresh=True)  # again: something may have changed meanwhile
-            failed = await hub.delete_titles(hits)
-            text, _ = cleanup.render_hits(rule, hits, deleted=True)
-            if failed:
-                text += "\n⚠️ Nicht gelöscht: " + "; ".join(failed[:5])
+            text = await hub.cleanup_apply(int(parts[2]))
             await query.edit_message_text(text)
         else:
             await query.answer()

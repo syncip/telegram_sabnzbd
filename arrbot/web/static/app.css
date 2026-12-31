@@ -138,3 +138,6 @@ details>summary{cursor:pointer;color:var(--blue);min-height:32px;font-weight:500
 #link:empty,#test:empty,#treffer:empty,#karte:empty,.antwort:empty{display:none}
 .cols{columns:2 380px;column-gap:24px}.cols>*{break-inside:avoid;margin-bottom:24px}
 nav.side .foot:empty{display:none}
+.leiste{position:sticky;bottom:0;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-radius:0 0 4px 4px}.leiste[hidden]{display:none}
+tr.off td{color:var(--muted)}tr td label{cursor:pointer}
+dialog.wide{width:min(680px,calc(100vw - 32px))}ul.lang{margin:0;padding:0 0 0 20px;max-height:46vh;overflow-y:auto;display:grid;gap:6px}

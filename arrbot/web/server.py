@@ -38,7 +38,7 @@ CSP = ("default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 NAV = (("/", "uebersicht", "Übersicht", False), ("/wuensche", "wuensche", "Wünsche", False),
        ("/bibliothek", "bibliothek", "Bibliothek", False), ("/downloads", "downloads", "Downloads", False),
-       ("/kalender", "kalender", "Kalender", False), ("/indexer", "indexer", "Indexer", True), ("/nutzer", "nutzer", "Nutzer", True),
+       ("/kalender", "kalender", "Kalender", False), ("/indexer", "indexer", "Indexer", True), ("/aufraeumen", "aufraeumen", "Aufräumen", True), ("/nutzer", "nutzer", "Nutzer", True),
        ("/einstellungen", "einstellungen", "Einstellungen", True))
 
 
@@ -240,9 +240,9 @@ def create_app(site: Site) -> FastAPI:
 
     app.state.render = render
 
-    from . import abgleich, account, admin as admin_pages, indexer, neu, pages, zaehler
+    from . import abgleich, account, admin as admin_pages, aufraeumen, indexer, neu, pages, zaehler
 
-    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich):
+    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen):
         app.include_router(part.router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

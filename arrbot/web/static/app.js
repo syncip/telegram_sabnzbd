@@ -48,3 +48,18 @@ document.addEventListener("htmx:sendError", () => {
 });
 // a poster that cannot be loaded: the coloured tile with the title stays
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.remove(); }, true);
+// "Aufräumen": how much is selected; the question opens once the full list is there
+function sum(form) {
+  const on = [...form.querySelectorAll("input[name=id]:checked")];
+  const bar = form.querySelector(".leiste");
+  if (!bar) return;
+  bar.hidden = !on.length;
+  bar.querySelector("[data-anzahl]").textContent = on.length;
+  const gb = on.reduce((s, c) => s + Number(c.dataset.gb), 0) / 2 ** 30;
+  bar.querySelector("[data-groesse]").textContent = (gb >= 1024 ? (gb / 1024).toFixed(1) + " TB" : gb.toFixed(1) + " GB").replace(".", ",");
+}
+document.addEventListener("change", (e) => { const f = e.target.closest("[data-summe]"); if (f) sum(f); });
+document.addEventListener("htmx:afterSwap", (e) => { if (e.detail.target.id === "frage_inhalt") document.getElementById("frage").showModal(); });
+document.addEventListener("htmx:afterRequest", (e) => {
+  if (e.detail.elt.matches && e.detail.elt.matches("form[data-zu]")) e.detail.elt.closest("dialog").close();
+});

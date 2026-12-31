@@ -21,7 +21,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from . import (activity, adminview as admin_view, approval, arrhealth, autopilot, cleanup, debuglog, diagnose, downloads, extras, german, guard,
-               health, inbox as inbox_mod, langpick, listen, media, monthly, profiles, qprofiles, sitewatch,
+               health, inbox as inbox_mod, langpick, listen, media, mediamgr, monthly, profiles, qprofiles, sitewatch, tidy,
                tracker as tracker_mod, watch, wishlist)
 from .. import version
 from ..ai import recipes
@@ -876,7 +876,42 @@ class Hub:
             ds = await extras.disks(self.radarr, self.sonarr, self.tools.chaptarr)
             if not extras.low_disks(ds, rule.low_space_gb):
                 return []
-        return cleanup.matches(rule, await self.media_report(fresh=fresh), self.rules.kept())
+        hits = cleanup.matches(rule, await self.media_report(fresh=fresh), self.rules.kept())
+        return [t for t in hits if not self.locked(t)]
+
+    def locked(self, t: media.Title, uid: int | None = None) -> str:
+        """Why this title must stay ("" = it may go). uid: who wants to delete it, None: a rule."""
+        return tidy.lock(t, self.rules.kept(), self.recent_wishes(), self.users.name, uid, utcnow())
+
+    def recent_wishes(self) -> dict[tuple[str, int], set[int]]:
+        """Who asked for a title in the last weeks."""
+        cutoff, out = utcnow() - timedelta(days=mediamgr.PROTECT_DAYS), {}
+        for r in self.store.state.requests:
+            try:
+                at = datetime.fromisoformat(r.get("at") or "")
+            except ValueError:
+                continue
+            ext = r.get("tmdb") if r["kind"] == "movie" else r.get("tvdb")
+            if ext and (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) >= cutoff:
+                out.setdefault((r["kind"], ext), set()).add(r["chat_id"])
+        return out
+
+    async def title_of(self, service: str, arr_id: int) -> str:
+        report = self.media_state["report"]
+        return next((t.name for t in (report.titles if report else []) if (t.service, t.arr_id) == (service, arr_id)), "")
+
+    async def cleanup_apply(self, rule_id: int) -> str:
+        """The button "Alle löschen": only what was listed in the question and still fits."""
+        rule = next((r for r in self.rules.rules() if r.id == rule_id), None)
+        if rule is None:
+            return "Die Regel gibt es nicht mehr."
+        asked = {tuple(x) for x in self.db.get(f"cleanup_asked:{rule_id}", [])}
+        hits = [t for t in await self.cleanup_hits(rule, fresh=True) if (t.service, t.arr_id) in asked]
+        if not hits:
+            return "Davon passt nichts mehr."
+        failed = await self.delete_titles(hits)
+        text, _ = cleanup.render_hits(rule, [t for t in hits if not any(f.startswith(f"{t.name}: ") for f in failed)], deleted=True)
+        return text + ("\n⚠️ Nicht gelöscht: " + "; ".join(failed[:5]) if failed else "")
 
     async def delete_titles(self, hits: list[media.Title]) -> list[str]:
         failed = []
@@ -884,6 +919,7 @@ class Hub:
             svc = self.radarr if t.kind == "movie" else self.sonarr
             try:
                 await svc.delete(t.arr_id, delete_files=True)
+                self.db.drop_events(f"{t.service}:{t.arr_id}")
             except ArrError as e:
                 failed.append(f"{t.name}: {e}")
         self.media_state["report"] = None
@@ -909,6 +945,8 @@ class Hub:
                     text += "\n⚠️ Nicht gelöscht: " + "; ".join(failed[:5])
                 await self.tell_admins(text, key=f"cleaned:{rule.id}:{date.today()}")
                 continue
+            hits = hits[:cleanup.MAX_LISTED]
+            self.db.set(f"cleanup_asked:{rule.id}", [(t.service, t.arr_id) for t in hits])
             text, buttons = cleanup.render_hits(rule, hits)
             rows = [[b] for b in buttons]
             for admin in ([chat_id] if chat_id else self.users.admins()):
