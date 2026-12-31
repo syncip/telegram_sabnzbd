@@ -139,12 +139,13 @@ unraid/      Vorlage für Unraid
 ```
 
 - **Webseite:** FastAPI mit fertigen HTML-Seiten und htmx. Kein Node, ein Image.
-- **Datenbank:** SQLite in `/data`. Die bisherigen JSON-Dateien werden übernommen, das Original bleibt als Sicherung.
+- **Datenbank:** SQLite in `/data`. Die bisherigen JSON-Dateien bleiben in Benutzung, so ist der Weg zurück zur alten Version offen.
 - **Ein Prozess:** Die Zeitpläne hängen heute an Telegram und ziehen in den gemeinsamen Teil um.
 
 ## Etappen
 
-Jede Etappe ist für sich benutzbar.
+Jede Etappe ist für sich benutzbar. **Alle fünf sind gebaut (Version 3.0.0)** und gegen nachgebaute Dienste geprüft. Offen ist
+der Test mit den echten Diensten: ob die Indexer ihren Verbrauch melden und ob der Abgleich in der echten Bibliothek Fehlalarme zeigt.
 
 | | Inhalt | Prüfung |
 |---|---|---|

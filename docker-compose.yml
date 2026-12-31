@@ -1,3 +1,6 @@
+# Medienzentrale: Webseite und Telegram-Bot in einem Container.
+# Am einfachsten: nur PUID/PGID und den Port prüfen, starten, http://SERVER:8765 öffnen und alles Weitere dort einrichten.
+# Was unten steht, wird beim Start übernommen; was auf der Webseite gespeichert wird, hat Vorrang.
 # Alle Einstellungen stehen hier direkt. Leere Werte ("") = Standard bzw. nicht genutzt.
 # ACHTUNG: Nach dem Eintragen der Keys diese Datei nicht mehr committen/pushen.
 
@@ -12,6 +15,10 @@ services:
     # pull_policy: build
     container_name: arrbot
     restart: unless-stopped
+    ports:
+      # Webseite. Nur fürs Heimnetz oder VPN gedacht, nicht im Router freigeben.
+      # Nach dem ersten Start gleich öffnen: Wer sie zuerst öffnet, legt den Admin an.
+      - "8765:8765"
     volumes:
       - ./data:/data
       # Optional für 🎧 „Reinhören“ (prüft die gesprochene Sprache): deine Medien-Ordner, nur lesend.
@@ -25,7 +32,14 @@ services:
       PUID: "99"
       PGID: "100"
 
-      # --- Telegram ---------------------------------------------------------
+      # --- Webseite -----------------------------------------------------------
+      # "0" = keine Webseite, nur der Telegram-Bot wie früher
+      WEB: "1"
+      WEB_PORT: "8765"
+      # Adresse, unter der ihr die Seite öffnet, z. B. "http://192.168.1.10:8765" (für Links in Telegram). Leer = ohne Links
+      WEB_URL: ""
+
+      # --- Telegram (optional: ohne Token läuft nur die Webseite) ---------------
       # Token von @BotFather
       TELEGRAM_BOT_TOKEN: ""
       # Deine Telegram-ID (z. B. über @userinfobot). Du bist Admin: du gibst andere Nutzer
@@ -79,6 +93,7 @@ services:
       # --- Direktsuche beim Usenet-Indexer (optional, empfohlen), z. B. Treasure Maps ---------
       # Findet Radarr/Sonarr/Chaptarr nichts, sucht der Bot selbst beim Indexer (Newznab-API) und gibt den
       # Fund an SABnzbd. Adresse und Key stehen in Sonarr -> Settings -> Indexers. Braucht SABnzbd oben.
+      # Weitere Indexer, Limits und die Reserve für Radarr/Sonarr: auf der Webseite unter „Indexer“.
       INDEXER_URL: ""
       INDEXER_API_KEY: ""
 
@@ -99,6 +114,11 @@ services:
       # --- Plex (optional): verbinden macht jeder selbst im Bot mit /plex (Code auf plex.tv/link) ---
       # Lokale Adresse des Plex-Servers, falls der Bot ihn sonst nicht findet. Leer = automatisch.
       PLEX_URL: ""
+
+      # --- Jellyfin (optional, statt oder neben Plex) ---
+      # Jellyfin -> Übersicht -> API-Schlüssel. Sein Konto verbindet jeder selbst auf der Webseite unter „Mein Konto“.
+      JELLYFIN_URL: ""
+      JELLYFIN_API_KEY: ""
 
       # --- Mediathek ---
       # Admins bekommen eine Warnung, wenn weniger als so viele GB frei sind ("0" = aus)

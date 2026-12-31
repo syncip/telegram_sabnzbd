@@ -14,9 +14,15 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "2.1.0"
+__version__ = "3.0.0"
 
 CHANGES = {
+    "3.0.0": "🌐 Jetzt auch als Webseite (Port 8765), der Bot läuft weiter mit: Übersicht, Wünsche mit KI-Suche, Bibliothek, "
+             "Downloads, Kalender, Nutzer und Einstellungen. Jeder hat ein eigenes Login, Limits gelten überall gemeinsam. "
+             "🗺 Mehrere Indexer mit gemeinsamem Tageslimit: Ein Teil bleibt immer für Radarr und Sonarr frei. "
+             "🔁 Abgleich mit Plex und Jellyfin: Fehlt die Sprache, wird eine neue Version gesucht, die alte Datei bleibt, "
+             "bis sie da ist. 🧹 Aufräumen mit vier Listen: Was jemand gerade schaut oder neu gewünscht hat, ist geschützt. "
+             "Gelöscht wird nur, was vorher in der Liste stand",
     "2.1.0": "📶 Laufende Downloads als Leiste, die von selbst vollläuft: eine Nachricht pro Wunsch, bei Serien eine "
              "Leiste für alle Folgen. Auch /downloads aktualisiert sich 15 Minuten lang selbst. "
              "🤝 Zusagen gelten: Auf jeden Wunsch folgt eine Nachricht (gestartet, fertig, nichts gefunden oder "

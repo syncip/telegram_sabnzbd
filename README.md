@@ -1,4 +1,52 @@
-# arrbot – Telegram-Bot für Radarr & Sonarr
+# Medienzentrale – Webseite und Telegram-Bot für Radarr & Sonarr
+
+Ein Container, zwei Wege: eine **Webseite** im Heimnetz und ein **Telegram-Bot** (abschaltbar). Radarr, Sonarr und Chaptarr
+suchen zuerst, SABnzbd lädt. Die Medienzentrale überwacht sie, zeigt alles an einer Stelle und springt ein, wenn sie
+nichts finden.
+
+## Webseite
+
+Nach dem Start `http://SERVER:8765` öffnen. **Gleich nach dem ersten Start einrichten: Wer die Seite zuerst öffnet, legt den
+Admin an.** Sie ist fürs Heimnetz oder ein VPN gedacht, nicht für eine Freigabe im Router.
+
+| Seite | Was sie zeigt |
+|---|---|
+| Übersicht, Wünsche | offene Wünsche mit Grund und nächster Suche; neuer Wunsch als Titel, Link oder Satz („was Lustiges unter 90 Minuten“) |
+| Bibliothek | was da ist und was fehlt, je Titel gefundene Versionen und warum sie nicht geladen wurden |
+| Downloads, Kalender | was lädt, prüft und importiert wird; was wann erscheint |
+| Indexer (Admin) | Limits und Verbrauch, Reserve, Direktsuche, Zählstelle |
+| Abgleich (Admin) | was das Profil will, was geladen wurde, was Plex und Jellyfin wirklich zeigen |
+| Aufräumen (Admin) | was weg kann, was geschützt ist, Regeln |
+| Nutzer, Einstellungen (Admin) | Rechte, Limits, Einladungslinks, alle Zugänge |
+
+- **Nutzer:** Jeder hat ein eigenes Login. Der Admin legt Nutzer an und verschickt einen Einladungslink. Wer schon per Telegram
+  dabei ist, bekommt sein Login für dasselbe Konto; Limits und Rechte gelten auf beiden Wegen gemeinsam.
+- **Einstellungen:** Vorhandene Werte aus der `docker-compose.yml` werden übernommen. Was auf der Seite gespeichert wird, hat
+  Vorrang. Schlüssel zeigt die Seite nie an.
+- **Ohne Telegram:** Token leer lassen. **Ohne Webseite:** `WEB: "0"`.
+
+### Indexer und Limits
+
+Mehrere Indexer (Newznab) teilen sich die Suche. Vom Tageslimit bleibt immer ein Teil für Radarr und Sonarr frei, anfangs die
+Hälfte. Ist er erreicht, sucht die Medienzentrale dort nicht mehr selbst. Bei „Limit erreicht“ ist dort Pause, und der nächste
+Indexer übernimmt. Meldet ein Indexer sein Limit nicht, trägst du es ein. Wer genau wissen will, wie oft Radarr und
+Sonarr suchen, schaltet die **Zählstelle** ein: Deren Anfragen laufen dann über die Medienzentrale und werden mitgezählt.
+
+### Abgleich
+
+Täglich, nach jedem Import und auf Knopfdruck. Einzeln schaltbar: Bibliothek neu einlesen (an), fehlende Sprache suchen (an),
+bessere Auflösung suchen (aus), Titel übernehmen, die nur auf dem Medienserver liegen (aus). Höchstens 3 Suchen am Tag, einstellbar.
+Eine vorhandene Datei wird erst ersetzt, wenn die neue geladen ist. Bücher werden nicht verglichen.
+
+### Aufräumen
+
+Vier Listen: von allen gesehen, lange nicht angeschaut, nie angeschaut, doppelt. „Alle“ sind die Nutzer, die ihr Plex oder Jellyfin
+verbunden haben; die Seite nennt, wer fehlt. Geschützt ist, was auf „Immer behalten“ steht, was jemand gerade schaut und was jemand
+anderes in den letzten 30 Tagen gewünscht hat. Vor dem Löschen erscheint die ganze Liste. Regeln gehen als Satz („Filme, die alle
+gesehen haben, nach 60 Tagen löschen“) und fragen vorher, solange du sie nicht ausdrücklich auf „Ohne Nachfrage“ stellst.
+Doppeltes löscht Jellyfin nur, wenn die Dateien in verschiedenen Ordnern liegen, sonst wäre auch die gute weg.
+
+## Telegram-Bot
 
 Schreib dem Bot ganz normal, was du sehen willst („Staffel 1 und 2 von Dragonball Z“, „Dune, den
 neuen“), oder schick einen Link (IMDb, TMDB, TVDB, Trakt, Letterboxd, JustWatch …). Er antwortet auf
@@ -348,6 +396,10 @@ OpenAI-kompatible (OpenRouter, Groq, lokal mit Ollama/LM Studio).
 
 ## Einrichtung
 
+**Auf der Webseite:** Container starten (Unraid: Vorlage `unraid/medienzentrale.xml` nach
+`/boot/config/plugins/dockerMan/templates-user/` kopieren, dann *Docker → Add Container*), Seite öffnen, Admin anlegen, Dienste unter
+„Einstellungen“ eintragen und testen. Alles Weitere hier gilt für die Einrichtung über die `docker-compose.yml`:
+
 1. **Bot anlegen:** In Telegram `@BotFather` → `/newbot` → Token kopieren.
 2. **KI-Key**, z. B. OpenAI: <https://platform.openai.com/api-keys>.
 3. **Radarr/Sonarr-Keys:** jeweils *Settings → General → API Key*.
@@ -374,8 +426,8 @@ OpenAI-kompatible (OpenRouter, Groq, lokal mit Ollama/LM Studio).
 
 **Netzwerk:** Der Container muss Radarr, Sonarr und SABnzbd erreichen. Laufen die auch in Docker, häng
 den Bot ins gleiche Netzwerk (siehe Kommentar in `docker-compose.yml`) und nutze die Containernamen
-(`http://radarr:7878`, `http://sabnzbd:8080`). Sonst die LAN-IP des Servers. Der Bot braucht **keinen**
-offenen Port.
+(`http://radarr:7878`, `http://sabnzbd:8080`). Sonst die LAN-IP des Servers. Für die
+Webseite ist Port 8765 im Heimnetz offen, für Telegram braucht es keinen.
 
 **Tipp:** Stell in Radarr unter *Settings → UI → Movie Info Language* „Deutsch“ ein, dann heißen auch
 die Ordner und Titel in Radarr deutsch.
@@ -494,21 +546,17 @@ Dauer und Token-Zahl.
 ## Wie es funktioniert
 
 ```
-Telegram ─► bot.py ─► agent.py ─► llm.py (OpenAI / Gemini / Claude)
-              │           │
-              │           ▼
-              │       tools.py (+ tools_media / tools_admin / tools_discover / tools_german)
-              │           ├─────► arr.py ─► Radarr / Sonarr
-              │           └─────► tmdb.py ─► TMDB
-              ├─► downloads.py (Übersicht)  ◄── sabnzbd.py ◄── SABnzbd
-              ├─► live.py ── alle 10 s: Leisten in den Nachrichten weiterschieben
-autopilot.py ── alle 30 s: offene Wünsche ──► Radarr / Sonarr / Chaptarr, newznab.py (Indexer) ─► SABnzbd
-tracker.py ── alle 60 s: /history/since + /queue + SABnzbd ──► Nachricht an den Chat
+Browser ──► web/  ─┐
+                   ├─► core/hub.py ─► core/  (Wünsche, Autopilot, Abgleich, Aufräumen, Limits)
+Telegram ─► bot/  ─┘        │
+                            ├─► ai/       versteht Sätze, wählt Werkzeuge
+                            └─► sources/  Radarr, Sonarr, Chaptarr, SABnzbd, Indexer, Plex, Jellyfin, TMDB
 ```
 
 - Der Bot beobachtet nur, was **über ihn** hinzugefügt oder neu gesucht wurde.
 - Zustand liegt in `data/state.json` (beobachtete Titel, fertige Downloads, Anfragen-Verlauf für
-  Vorschläge) und `data/users.json` (Nutzer, Limits, Verbrauch). Beides übersteht Neustarts.
+  Vorschläge) und `data/users.json` (Nutzer, Limits, Verbrauch), dazu `data/zentrale.db` (Logins, Meldungen,
+  Indexer, Abgleich) und `data/profiles.db` (Geschmack, Regeln). Alles übersteht Neustarts.
 
 ## Entwicklung
 
@@ -516,16 +564,12 @@ tracker.py ── alle 60 s: /history/since + /queue + SABnzbd ──► Nachric
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt pytest   # Windows; Linux: .venv/bin/pip
 .venv/Scripts/python -m pytest -q
+.venv/Scripts/python -m tests.demo                     # Webseite mit erfundenem Haushalt: http://localhost:8765
 ```
 
 Die Tests laufen komplett offline mit nachgebautem Radarr/Sonarr/SABnzbd/TMDB und einer simulierten KI.
 
-Wo was liegt, steht kurz in [CLAUDE.md](CLAUDE.md): welche Datei wofür zuständig ist, die Abschnitte in
-`bot.py` und eine Checkliste für neue Werkzeuge. Die Werkzeuge der KI sind nach Thema aufgeteilt:
-`toolspecs.py` (was die KI sieht), `tools.py` (Kern: Rechte, Buttons, Hinzufügen/Suchen/Löschen),
-`tools_media.py` (Mediathek, Duplikate, Gesehenes), `tools_admin.py` (Nutzer, Limits, Rechte, Rezepte),
-`tools_discover.py` (Vorschläge, Toplisten, Geschmack), `tools_german.py` (deutsche Tonspur), `tooltypes.py`
-(gemeinsame Datentypen).
+Wo was liegt, steht kurz in [CLAUDE.md](CLAUDE.md), dazu eine Checkliste für neue Werkzeuge und Seiten.
 
 ## Lizenz
 

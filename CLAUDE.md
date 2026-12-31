@@ -1,6 +1,7 @@
-# arrbot – map for editing
+# arrbot / Medienzentrale – map for editing
 
-Telegram bot (German UI) for Radarr, Sonarr, SABnzbd, TMDB, Plex. Python 3, python-telegram-bot, Docker on Unraid,
+Web page and Telegram bot (German UI) for Radarr, Sonarr, Chaptarr, SABnzbd, TMDB, Plex, Jellyfin. One process, one container.
+Python 3, FastAPI + Jinja + htmx (no Node, no build step), python-telegram-bot, Docker on Unraid,
 image `ghcr.io/syncip/telegram_sabnzbd`. Code and comments in English, everything the user sees in German.
 
 **Saving tokens:** do not read whole files. Find the place with Grep (names below, or `# ---- ` section markers),
@@ -20,6 +21,34 @@ grep -nE '(KEY|TOKEN|ID): "[^"]+' docker-compose.yml   # only PUID/PGID may matc
 - Bigger edits: a Python patch script in the scratchpad with `assert old in s; s.replace(old, new, 1)`.
 - Texts the bot sends from flows/buttons are plain text (no HTML) unless sent with `ParseMode.HTML`.
 
+## Layers
+
+`arrbot/core/` (services, schedules, data; knows neither Telegram nor web) · `arrbot/sources/` (HTTP clients) · `arrbot/ai/`
+(models, tools) · `arrbot/bot/` (Telegram) · `arrbot/web/` (page). `core/hub.py` `Hub` holds everything and runs the schedules; it
+talks to people through a `Front` (`bot/app.py`, `web/front.py`). File names in the tables below are unique, so Glob `**/<name>`.
+JSON stores plus `data/profiles.db` (as before) and `data/zentrale.db` (`core/db.py`: logins, messages, indexers, comparison).
+
+## Web page
+
+| Area | Files |
+|---|---|
+| App, login check, CSRF, `Ctx` (`page`, `html`, `note`, `form`), `NAV`, `Site` (outlives the hub) | `web/server.py` |
+| Login, invitations, own account, linking Plex/Jellyfin | `web/account.py`, `core/accounts.py` |
+| Overview, wishes, library, title page, downloads, calendar, posters | `web/pages.py`, view data `core/overview.py` |
+| New wish (AI fills the fields) | `web/neu.py`, `ai/understand.py`, `core/qprofiles.py` |
+| Users, settings, connection tests | `web/admin.py`, `web/probe.py`, `core/settings.py` |
+| Indexers, limits, reserve, direct search; counting proxy | `web/indexer.py`, `core/indexers.py`; `web/zaehler.py` |
+| Comparison with Plex/Jellyfin, swapping files | `web/abgleich.py`, `core/compare.py`, `core/servers.py` |
+| Tidying up: lists, protection (`lock`), duplicates, rule sentences | `web/aufraeumen.py`, `core/tidy.py`, `core/cleanup.py`, `Hub.locked`, `Hub.cleanup_apply` |
+| Messages and their buttons on the page | `web/front.py` |
+
+- A new page: route module with `router`, register it in `server.py` (`for part in …`), `NAV`, templates, `ADMIN_PAGES` in `tests/test_web.py`.
+- htmx: `body` sets `hx-target="#hinweis"`. Everything that refreshes itself needs `hx-target="this"`. `Ctx.note(…, refresh="neu")`
+  fires `neu` on `body`.
+- No inline scripts (CSP); behaviour goes into `static/app.js` through `data-*`.
+- Nothing is deleted that was not in a list before; protections are checked again right before deleting.
+- Look at it: `python -m tests.demo` (invented household, `tests/fakeworld.py`).
+
 ## Where things live
 
 | Area | Files |
@@ -30,27 +59,27 @@ grep -nE '(KEY|TOKEN|ID): "[^"]+' docker-compose.yml   # only PUID/PGID may matc
 | ToolRunner core: rights (`may`, `ADMIN_ONLY`, `TOOL_PERMS`, `owner_ok`), `run`, flows (`_advance`, `_choose`), add/search/remove/pause | `tools.py` |
 | Tool code by theme (mixins of ToolRunner, `self` = ToolRunner) | `tools_media.py`, `tools_admin.py`, `tools_discover.py`, `tools_german.py`, `tools_books.py` |
 | Flow/Offer/Step/View/Final/Candidate, constants, small helpers | `tooltypes.py` (re-exported by `tools.py`) |
-| Telegram handlers, jobs, buttons | `bot.py` – one `build_app()`; handlers share its locals, so it stays one function |
+| Telegram handlers, buttons | `bot/app.py` – one `build_app()`; handlers share its locals, so it stays one function |
 | Users, roles, limits (AI + titles), rights | `users.py`; limit advice `limitadvice.py` |
 | Downloads tracking + notices | `tracker.py`, `state.py`, `notify.py`, `downloads.py`, `diagnose.py`, `langpick.py` |
-| 📶 Progress bars that update themselves (start card, /downloads view; `State.live`) | `live.py`; bars in `downloads.py` (`fill`, `combine`); wired in `bot.py` (`---- 📶 progress bars`) |
+| 📶 Progress bars that update themselves (start card, /downloads view; `State.live`) | `live.py`; bars in `downloads.py` (`fill`, `combine`); wired in `bot/app.py` (`---- 📶 progress bars`) |
 | 🤝 Promises: every wish ends in a message (`Tracked.promised`), wording | `tooltypes.promise()`, `tracker._notify`, `autopilot._keep_word`; AI guard `agent.empty_promise` |
-| 🤖 Autopilot: retries, own release choice, stuck imports, books (`round`, `_step`, `heal`, `book`) | `autopilot.py`; wired in `bot.py` (`---- 🤖 autopilot`) |
+| 🤖 Autopilot: retries, own release choice, stuck imports, books (`round`, `_step`, `heal`, `book`) | `autopilot.py`; wired in `bot/app.py` (`---- 🤖 autopilot`) |
 | 🗺 Direct indexer search and release-name matching | `newznab.py` |
-| 🤫 Quiet admin notices (daily overview) | `inbox.py`; `tell_admins(key=…)` in `bot.py`: with key = not urgent |
+| 🤫 Quiet admin notices (daily overview) | `inbox.py`; `tell_admins(key=…)` in `bot/app.py`: with key = not urgent |
 | Library / cleanup / duplicates / watched questions | `media.py`, `mediamgr.py`, `cleanup.py`, `dupes.py`, `watchask.py` |
 | German audio | `german.py`, `manage.py`, `listen.py`, `watch.py` |
 | Suggestions & taste | `recommend.py`, `profiles.py`, `together.py`, `wishlist.py`, `tmdb.py` |
 | Books (Chaptarr, file into chat, pending in data/books.json, format per chat + Calibre convert, suggestions) | `chaptarr.py`, `books.py`, `tools_books.py` |
 | Book lists (Open Library: new releases, trending) | `booklists.py` |
-| Chaptarr like Radarr/Sonarr | `health.run_checks(chaptarr=)`, `arr_services` in `bot.py`, `downloads.collect(chaptarr=)`, `extras.disks` |
+| Chaptarr like Radarr/Sonarr | `health.run_checks(chaptarr=)`, `arr_services` in `bot/app.py`, `downloads.collect(chaptarr=)`, `extras.disks` |
 
-## bot.py sections (Grep the marker `# ---- <name>`)
+## bot/app.py sections (Grep the marker `# ---- <name>`)
 
 search done (why nothing loaded, language offer) · autopilot · 📶 progress bars · chat log · mute · conversation (`respond`, `busy_with`,
 `deliver_outbox`) · button flows (`show_flow`, `on_flow_button`, `on_notice_button`, `on_lang_pick`) · downloads
 overview · statistics and API check · admin overview and user card · approvals · cleanup rules · activity · media
-check · calendar and disk space · Plex · daily / hourly jobs (`*_job`, scheduled at the end of `build_app`) · user
+check · calendar and disk space · Plex · jobs (`*_job` live in `core/hub.py`) · user
 profile · access requests and user management (`/limit`) · commands · misc (handler registration).
 
 Button callback prefixes: `f:` flow, `o:` offer, `rt:` rating, `n:` no-release notice (`n:lg:` language),

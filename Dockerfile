@@ -17,7 +17,13 @@ COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh && mkdir -p /data
 
 VOLUME /data
+EXPOSE 8765
 
-# Starts as root only to fix ownership of /data, then runs the bot as PUID:PGID.
+# The page answers (WEB=0: only Telegram, nothing to ask).
+HEALTHCHECK --interval=60s --timeout=10s --start-period=60s CMD ["python", "-c", "import os, sys, urllib.request as u; \
+os.environ.get('WEB', '1').lower() in ('0', 'false', 'nein', 'aus', 'off', 'no') and sys.exit(0); \
+u.urlopen('http://127.0.0.1:' + (os.environ.get('WEB_PORT') or '8765') + '/static/icon.svg', timeout=8)"]
+
+# Starts as root only to fix ownership of /data, then runs everything as PUID:PGID.
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["python", "-m", "arrbot"]
