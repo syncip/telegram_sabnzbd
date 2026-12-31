@@ -1,0 +1,3 @@
+<form class="stack" hx-post="/wuensche/loeschen" hx-target="#hinweis" hx-disabled-elt="find button.danger" data-zu><h2>{{ hits|length }} {{ 'Wunsch' if hits|length == 1 else 'Wünsche' }} löschen?</h2><p>Laufende Downloads dazu werden abgebrochen. Dateien, die schon da sind, bleiben.{% if refused %} {{ refused }} der ausgewählten darfst du nicht löschen, sie bleiben.{% endif %}</p>
+<ul class="lang">{% for w in hits %}<li><input type="hidden" name="id" value="{{ w.key }}">{{ w.title }} <span class="sub small">{{ w.what }}: {{ effect(w) }}</span></li>{% endfor %}</ul>
+<div class="row"><button class="danger">Löschen<span class="wait"> …</span></button><button type="button" data-do="zu">Abbrechen</button></div></form>

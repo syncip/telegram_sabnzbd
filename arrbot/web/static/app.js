@@ -55,8 +55,10 @@ function sum(form) {
   if (!bar) return;
   bar.hidden = !on.length;
   bar.querySelector("[data-anzahl]").textContent = on.length;
+  const size = bar.querySelector("[data-groesse]");
+  if (!size) return;
   const gb = on.reduce((s, c) => s + Number(c.dataset.gb), 0) / 2 ** 30;
-  bar.querySelector("[data-groesse]").textContent = (gb >= 1024 ? (gb / 1024).toFixed(1) + " TB" : gb.toFixed(1) + " GB").replace(".", ",");
+  size.textContent = (gb >= 1024 ? (gb / 1024).toFixed(1) + " TB" : gb.toFixed(1) + " GB").replace(".", ",");
 }
 document.addEventListener("change", (e) => { const f = e.target.closest("[data-summe]"); if (f) sum(f); });
 document.addEventListener("htmx:afterSwap", (e) => { if (e.detail.target.id === "frage_inhalt") document.getElementById("frage").showModal(); });
@@ -78,3 +80,28 @@ document.addEventListener("htmx:afterSwap", (e) => {
 });
 // something was changed after "Nicht gespeichert": that answer is about the old values
 document.addEventListener("change", (e) => { const r = e.target.closest("form")?.querySelector("#ergebnis"); if (r) r.innerHTML = ""; });
+// ranges in every list: tick one, then the last one with Shift, everything in between follows
+let ticked = null;
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (!t.matches || !t.matches("[data-summe] input[name=id]")) return;
+  const all = [...t.closest("[data-summe]").querySelectorAll("input[name=id]:not(:disabled)")];
+  const from = all.indexOf(ticked), to = all.indexOf(t);
+  if (e.shiftKey && from >= 0) {
+    all.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((c) => { c.checked = t.checked; });
+    getSelection().removeAllRanges();
+    sum(t.closest("[data-summe]"));
+  }
+  ticked = t;
+});
+// a list that refreshes itself keeps its ticks
+let kept = [];
+document.addEventListener("htmx:beforeSwap", (e) => {
+  if (e.detail.target.id === "liste") kept = [...e.detail.target.querySelectorAll("input[name=id]:checked")].map((c) => c.value);
+});
+document.addEventListener("htmx:afterSwap", (e) => {
+  if (e.detail.target.id !== "liste" || !kept.length) return;
+  e.detail.target.querySelectorAll("input[name=id]").forEach((c) => { if (kept.includes(c.value) && !c.disabled) c.checked = true; });
+  e.detail.target.querySelectorAll("[data-summe]").forEach(sum);
+  kept = [];
+});

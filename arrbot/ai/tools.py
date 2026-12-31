@@ -500,7 +500,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             self.store.track("sonarr", series["id"], title, flow.chat_id, seasons=flow.seasons,
                              promise=bool(flow.seasons) or flow.monitor != "future")
             self.event(f"sonarr:{series['id']}", "Gewünscht, Sonarr sucht")
-            self.store.record_request(flow.chat_id, "series", title, series.get("tmdbId"), c.ext_id)
+            self.store.record_request(flow.chat_id, "series", title, series.get("tmdbId"), c.ext_id, flow.seasons)
             self._learn(flow.chat_id, "requested", "series", series, title)
         if self.users is not None:
             self.users.record_adds(flow.chat_id, **counts)
@@ -1006,7 +1006,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
             return await self._search_again(chat_id, "movie", movie["id"], None)  # also monitors it
         sonarr: Sonarr = self._need(self.sonarr, "Sonarr")
         series = await sonarr.get(lib_id)
-        self.store.record_request(chat_id, "series", series["title"], series.get("tmdbId"), series.get("tvdbId"))
+        self.store.record_request(chat_id, "series", series["title"], series.get("tmdbId"), series.get("tvdbId"), seasons)
         self._learn(chat_id, "requested", "series", series)
         # Same as "such nochmal": monitors series/seasons/episodes (an unmonitored series is skipped by
         # Sonarr without a word) and searches only what is missing, whole seasons as season packs.

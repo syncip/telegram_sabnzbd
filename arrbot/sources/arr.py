@@ -80,9 +80,12 @@ class _ArrBase:
 
     async def poster(self, item_id: int) -> tuple[bytes, str] | None:
         """The poster Radarr/Sonarr keeps itself: (image, media type)."""
-        for name in ("poster-500.jpg", "poster.jpg"):
+        return await self._image([f"/mediacover/{item_id}/{name}" for name in ("poster-500.jpg", "poster.jpg")])
+
+    async def _image(self, paths: list[str]) -> tuple[bytes, str] | None:
+        for path in paths:
             try:
-                r = await self._http.get(f"/mediacover/{item_id}/{name}", timeout=10.0, follow_redirects=True)
+                r = await self._http.get(path, timeout=10.0, follow_redirects=True)
             except httpx.HTTPError:
                 return None
             kind = r.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -144,7 +147,16 @@ class _ArrBase:
 
     async def delete(self, item_id: int, delete_files: bool) -> None:
         """Remove from the library; running downloads of it are removed from the download client too."""
-        id_field = "movieId" if self._item_path == "/movie" else "seriesId"
+        await self.cancel(item_id)
+        params = {"deleteFiles": str(delete_files).lower()}
+        if self._item_path == "/movie":
+            params["addImportExclusion"] = "false"
+        await self._req("DELETE", f"{self._item_path}/{item_id}", params=params)
+        log.info("%s: %s %s gelöscht (Dateien: %s)", self.kind, self._item_path, item_id, delete_files)
+
+    async def cancel(self, item_id: int) -> None:
+        """Stop the running downloads of a title."""
+        id_field = {"/movie": "movieId", "/series": "seriesId"}.get(self._item_path, "bookId")
         for q in await self.queue():
             if q.get(id_field) == item_id and q.get("id"):
                 try:
@@ -152,11 +164,6 @@ class _ArrBase:
                                     params={"removeFromClient": "true", "blocklist": "false"})
                 except ArrError as e:
                     log.warning("Warteschlangen-Eintrag %s nicht entfernt: %s", q["id"], e)
-        params = {"deleteFiles": str(delete_files).lower()}
-        if self._item_path == "/movie":
-            params["addImportExclusion"] = "false"
-        await self._req("DELETE", f"{self._item_path}/{item_id}", params=params)
-        log.info("%s: %s %s gelöscht (Dateien: %s)", self.kind, self._item_path, item_id, delete_files)
 
     async def root_folders(self) -> list[dict]:
         return await self._req("GET", "/rootfolder") or []
@@ -451,6 +458,15 @@ class Sonarr(_ArrBase):
             if s["seasonNumber"] in seasons:
                 s["monitored"] = True
         return await self._req("PUT", f"/series/{series_id}", json=series)
+
+    async def only_seasons(self, series_id: int, seasons: list[int]) -> None:
+        """Look for nothing but these seasons. What is there stays."""
+        series = await self.get(series_id)
+        for s in series.get("seasons", []):
+            s["monitored"] = bool(s.get("monitored")) and s["seasonNumber"] in seasons
+        await self._req("PUT", f"/series/{series_id}", json=series)
+        await self.set_episodes_monitored([e["id"] for e in await self.episodes(series_id)
+                                           if e.get("monitored") and e.get("seasonNumber") not in seasons], False)
 
     async def search(self, series_id: int, seasons: list[int] | None = None) -> None:
         if seasons:

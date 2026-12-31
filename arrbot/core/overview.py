@@ -11,8 +11,9 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from ..sources.arr import ArrError
-from . import downloads, qprofiles
+from . import books, downloads, qprofiles
 from .state import Tracked, utcnow
+from .wishcheck import wanted_book
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +35,8 @@ def parse(raw: str | None) -> datetime | None:
 
 @dataclass
 class Wish:
-    key: str  # radarr:12
-    kind: str  # movie | series
+    key: str  # radarr:12 | sonarr:7 | chaptarr:501 | buch:<time of a book wish made here>
+    kind: str  # movie | series | book
     arr_id: int
     title: str
     year: int | None
@@ -50,11 +51,16 @@ class Wish:
     eta: str = ""
     added: str = ""
     followed: bool = False  # a wish made here (the autopilot looks after it)
+    files: bool = False  # something of it is there already: deleting the wish must not touch it
+
+    @property
+    def url(self) -> str:
+        return f"/titel/{self.kind}/{self.arr_id}" if self.kind != "book" else ""
 
     @property
     def what(self) -> str:
-        if self.kind == "movie":
-            return "Film"
+        if self.kind != "series":
+            return "Film" if self.kind == "movie" else "Buch"
         return f"Serie, {self.missing} Folge{'n' if self.missing != 1 else ''} fehl{'en' if self.missing != 1 else 't'}" if self.missing else "Serie"
 
 
@@ -151,6 +157,10 @@ class Overview:
         s = self.hub.sonarr
         return await self._arr("series", s, lambda: s.library())
 
+    async def books(self) -> list[dict]:
+        c = self.hub.tools.chaptarr
+        return await self._arr("books", c, lambda: c.library())
+
     async def downloads(self) -> downloads.Snapshot:
         try:
             return await self.cached("downloads", self.hub.downloads_snapshot, 3)
@@ -172,7 +182,7 @@ class Overview:
     # ---- wishes -----------------------------------------------------------------------------------------------
     async def wishes(self, uid: int | None = None) -> list[Wish]:
         """Everything that is wanted and not there yet. uid: only what this user asked for."""
-        movies, series, snap = await asyncio.gather(self.movies(), self.series(), self.downloads())
+        movies, series, shelf, snap = await asyncio.gather(self.movies(), self.series(), self.books(), self.downloads())
         st = self.hub.store.state
         loading: dict[str, list[downloads.Item]] = {}
         for i in snap.items:
@@ -183,9 +193,40 @@ class Overview:
                 w = self._wish(kind, m, st.tracked.get(f"{'radarr' if kind == 'movie' else 'sonarr'}:{m['id']}"), loading, snap)
                 if w and (uid is None or uid in w.owners):
                     out.append(w)
+        out += [w for w in self._books(shelf, loading, snap) if uid is None or uid in w.owners]
         order = {PROBLEM: 0, LOADING: 1, SEARCHING: 2, UPCOMING: 3, PAUSED: 4}
         far = datetime.max.replace(tzinfo=timezone.utc)
         return sorted(out, key=lambda w: (order[w.state], w.next_try or far, w.day or date.max, w.title.lower()))
+
+    def _books(self, shelf: list[dict], loading: dict, snap: downloads.Snapshot) -> list[Wish]:
+        """Book wishes made here, and what Chaptarr looks for by itself."""
+        out, known, by = [], {b.get("id"): b for b in shelf}, set()
+        for p in self.hub.tools.books.items if self.hub.tools.books is not None else []:
+            by.add(p.book_id)
+            w = Wish(f"buch:{p.at}", "book", p.book_id, p.title, None, SEARCHING, "Chaptarr sucht" if p.book_id else "Chaptarr lädt noch die Buchdaten",
+                     [p.chat_id], tries=p.tries, added=p.at, followed=True)
+            if p.next_try and not p.next_try.startswith("9999"):
+                w.next_try = parse(p.next_try)
+            if p.nzo:
+                w.state, w.why = LOADING, "lädt"
+            out.append(self._book_state(w, known.get(p.book_id) or {}, loading, snap))
+        for b in shelf:
+            if b.get("id") not in by and wanted_book(b):
+                out.append(self._book_state(Wish(f"chaptarr:{b['id']}", "book", b["id"], books.label(b), None, SEARCHING,
+                                                 "Chaptarr sucht bei neuen Veröffentlichungen", added=b.get("added") or ""), b, loading, snap))
+        return out
+
+    def _book_state(self, w: Wish, b: dict, loading: dict, snap: downloads.Snapshot) -> Wish:
+        day = parse(b.get("releaseDate"))
+        if items := loading.get(f"chaptarr:{w.arr_id}"):
+            one = downloads.combine(items, snap.jobs.get(items[0].key))
+            w.pct, w.eta = one.pct, one.eta or ""
+            w.state = PROBLEM if one.state == downloads.PROBLEM else LOADING
+            w.why = downloads.problem_text(one.problems[0] if one.problems else "") if w.state == PROBLEM else one.eta or "lädt"
+        elif w.state == SEARCHING and day and day > utcnow():
+            w.state, w.day = UPCOMING, day.date()
+            w.why = f"erscheint am {self.long(w.day)}"
+        return w
 
     def _wish(self, kind: str, m: dict, t: Tracked | None, loading: dict, snap: downloads.Snapshot) -> Wish | None:
         key = f"{'radarr' if kind == 'movie' else 'sonarr'}:{m['id']}"
@@ -197,10 +238,12 @@ class Overview:
         elif t:
             w.title = t.title
         if kind == "movie":
-            if m.get("hasFile") and key not in loading:
+            w.files = bool(m.get("hasFile"))
+            if w.files and key not in loading:
                 return None
         else:
             stats = m.get("statistics") or {}
+            w.files = bool(stats.get("episodeFileCount"))
             w.missing = max(0, (stats.get("episodeCount") or 0) - (stats.get("episodeFileCount") or 0))
         if key in loading:
             one = downloads.combine(loading[key], snap.jobs.get(key))

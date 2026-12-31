@@ -45,6 +45,7 @@ from .servers import JellyAccount, Servers
 from .state import Store, Tracked, utcnow
 from .tracker import Tracker
 from .users import BLOCKED, USER, UserStore
+from .wishcheck import WishCheck
 
 log = logging.getLogger(__name__)
 
@@ -186,6 +187,7 @@ class Hub:
         self.tracker.event = tools.event = self.db.event
         self.tracker.imported = self.compare.soon
         self.compare.problem = self.pilot_problem
+        self.wishcheck = WishCheck(self)
         self.diagnosed: dict[str, float] = {}  # key -> when last explained (several commands per request)
         # "only in Korean": offer, wanted resolution
         self.lang_offers: dict[str, tuple[langpick.LangOffer, int]] = {}
@@ -223,6 +225,7 @@ class Hub:
         daily("deutsch", self.watch_job, time(9, 0))
         daily("wochenrueckblick", self.digest_job, time(10, 0))
         every("abgleich", self.compare.tick, 60, first=90)
+        every("wuensche-pruefen", self.wishcheck.tick, 600, first=240)
         every("plex", self.plex_sync_job, 6 * 3600, first=600)
         daily("neu_in_plex", self.new_in_plex_job, time(18, 0))
         daily("aufraeumen", self.cleanup_job, time(11, 0))

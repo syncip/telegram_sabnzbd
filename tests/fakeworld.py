@@ -104,6 +104,8 @@ class FakeWorld:
                               "upgradeAllowed": True, "formatItems": [], "language": {"id": 4, "name": "German"}}]
                          for n in ("radarr", "sonarr")}
         self.formats = {"radarr": [], "sonarr": []}
+        self.books: dict[int, dict] = {}
+        self.book(501, "Tiefdruck", "Mara Beispiel", foreign="b1")
         self._library()
 
     # ---- the library ---------------------------------------------------------------------------------------
@@ -533,13 +535,33 @@ class FakeWorld:
             return {}
         return None
 
+    def book(self, i, title, author, *, have=False, monitored=True, foreign=None, release="2020-01-01"):
+        b = {"id": i, "title": title, "foreignBookId": foreign or f"b{i}", "titleSlug": f"b{i}", "monitored": monitored, "grabbed": False,
+             "author": {"authorName": author, "foreignAuthorId": f"a-{author}", "monitored": True}, "statistics": {"bookFileCount": int(have)},
+             "releaseDate": release, "added": iso(-3), "images": [{"coverType": "cover", "url": f"/MediaCover/Book/{i}/cover.jpg"}]}
+        self.books[i] = b
+        return b
+
     def _chaptarr(self, app, method, path, q, body, req):
         p = path.removeprefix("/api/v1")
-        book = {"id": 501, "title": "Tiefdruck", "foreignBookId": "b1", "titleSlug": "b1", "monitored": True, "grabbed": False,
-                "author": {"authorName": "Mara Beispiel", "foreignAuthorId": "a1"}, "statistics": {"bookFileCount": 0}, "releaseDate": "2020-01-01"}
-        return {"/system/status": {"version": "0.9"}, "/queue": {"records": []}, "/health": [], "/rootfolder": [{"path": "/books", "ebook": True}],
-                "/diskspace": [], "/book": [book], "/book/lookup": [book], "/bookfile": [], "/release": [], "/qualityprofile": [], "/book/501": book,
-                "/indexer": []}.get(p, {} if method in ("POST", "PUT") else None)
+        if re.fullmatch(r"/MediaCover/Book/\d+/cover.jpg", p):
+            return httpx.Response(200, content=picture(int(p.split("/")[3])), headers={"content-type": "image/png"})
+        if p == "/book/monitor":
+            for i in body["bookIds"]:
+                self.books[i]["monitored"] = body["monitored"]
+            return []
+        if method == "DELETE" and (m := re.fullmatch(r"/queue/(\d+)", p)):
+            self.queue["chaptarr"] = [x for x in self.queue["chaptarr"] if x["id"] != int(m[1])]
+            return {}
+        if p == "/command":
+            self.commands.append(("chaptarr", body))
+            return {"id": self._id(), "name": body["name"], "status": "queued"}
+        shelf = list(self.books.values()) if q.get("mediaType") != "audiobook" else []
+        if m := re.fullmatch(r"/book/(\d+)", p):
+            return self.books.get(int(m[1]))
+        return {"/system/status": {"version": "0.9"}, "/queue": {"records": self.queue["chaptarr"]}, "/health": [],
+                "/rootfolder": [{"path": "/books", "ebook": True}], "/diskspace": [], "/book": shelf, "/book/lookup": shelf[:1], "/bookfile": [],
+                "/release": [], "/qualityprofile": [], "/indexer": []}.get(p, {} if method in ("POST", "PUT") else None)
 
     # ---- SABnzbd, indexers --------------------------------------------------------------------------------------
     def _sab(self, app, method, path, q, body, req):

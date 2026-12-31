@@ -228,6 +228,8 @@ def poster(item: dict) -> str:
     """Titles of the library: through /bild (Radarr's own copy, no foreign server needed). New ones: from TMDB/TheTVDB."""
     if item.get("id") and (item.get("tmdbId") or item.get("tvdbId")):
         return f"/bild/{'series' if item.get('tvdbId') else 'movie'}/{item['id']}"
+    if item.get("id") and item.get("foreignBookId"):
+        return f"/bild/book/{item['id']}"
     return remote_poster(item)
 
 
@@ -283,9 +285,9 @@ def create_app(site: Site) -> FastAPI:
 
     app.state.render = render
 
-    from . import abgleich, account, admin as admin_pages, aufraeumen, doppelt, indexer, neu, pages, zaehler
+    from . import abgleich, account, admin as admin_pages, aufraeumen, doppelt, indexer, neu, pages, wuensche, zaehler
 
-    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen, doppelt):
+    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen, doppelt, wuensche):
         app.include_router(part.router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

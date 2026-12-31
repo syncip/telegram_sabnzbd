@@ -182,15 +182,35 @@ class Store:
         t = self.state.tracked.get(key)
         return found | set(t.chat_ids if t else [])
 
+    def seasons_asked(self, tvdb: int | None) -> list[int]:
+        """The seasons all wishes for a series name together. []: the whole series, or a wish from before this was noted."""
+        mine = [r.get("seasons") for r in self.state.requests if r["kind"] == "series" and tvdb and r.get("tvdb") == tvdb]
+        return sorted({n for s in mine for n in s or []}) if mine and all(mine) else []
+
+    def step_back(self, chat_id: int, kind: str, ext_id: int | None, key: str) -> None:
+        """One of several no longer wants it; for the others nothing changes."""
+        name = "tmdb" if kind == "movie" else "tvdb"
+        self.state.requests = [r for r in self.state.requests
+                               if not (r["chat_id"] == chat_id and r["kind"] == kind and ext_id and r.get(name) == ext_id)]
+        if t := self.state.tracked.get(key):
+            t.chat_ids = [x for x in t.chat_ids if x != chat_id]
+            t.promised = [x for x in t.promised if x != chat_id]
+        self.save()
+
     def forget(self, key: str) -> None:
         self.state.tracked.pop(key, None)
         self.state.paused.pop(key, None)
         self.save()
 
-    def record_request(self, chat_id: int, kind: str, title: str, tmdb: int | None, tvdb: int | None = None) -> None:
+    def record_request(self, chat_id: int, kind: str, title: str, tmdb: int | None, tvdb: int | None = None,
+                       seasons: list[int] | None = None) -> None:
+        """seasons: only these were asked for (series), None: everything."""
+        if seasons:  # season 2 after season 1: both
+            old = next((r for r in self.state.requests if r["chat_id"] == chat_id and r["kind"] == kind and r.get("tvdb") == tvdb), {})
+            seasons = sorted({*seasons, *(old.get("seasons") or [])}) if old.get("seasons") != [] else []
         reqs = [r for r in self.state.requests
                 if not (r["chat_id"] == chat_id and r["kind"] == kind and r.get("tmdb") == tmdb and r.get("tvdb") == tvdb)]
         reqs.append({"kind": kind, "tmdb": tmdb, "tvdb": tvdb, "title": title, "chat_id": chat_id,
-                     "at": utcnow().isoformat()})
+                     "at": utcnow().isoformat(), **({"seasons": seasons or []} if kind == "series" else {})})
         self.state.requests = reqs[-REQUESTS_KEEP:]
         self.save()

@@ -110,3 +110,11 @@ class Chaptarr(_ArrBase):
         """Monitor the book and search it now."""
         await self._req("PUT", "/book/monitor", json={"bookIds": [book_id], "monitored": True})
         await self._req("POST", "/command", json={"name": "BookSearch", "bookIds": [book_id]})
+
+    async def unwant(self, book_id: int) -> None:
+        await self._req("PUT", "/book/monitor", json={"bookIds": [book_id], "monitored": False})
+
+    async def cover(self, book: dict) -> tuple[bytes, str] | None:
+        """The cover Chaptarr keeps itself, only from Chaptarr's own address."""
+        paths = [str(i.get("url") or "") for i in book.get("images") or []] + ([f"/MediaCover/Book/{book['id']}/cover.jpg"] if book.get("id") else [])
+        return await self._image([f"{self.cfg.url}{p}" for p in paths if p.startswith("/") and not p.startswith("//")])

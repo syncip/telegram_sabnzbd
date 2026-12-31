@@ -13,8 +13,10 @@ from starlette.exceptions import HTTPException
 
 from ..ai.tools import resume_search
 from ..core import autopilot, debuglog, downloads, extras, german, langpick
+from ..core.books import has_file
 from ..core.overview import LOADING, PAUSED, PROBLEM, SEARCHING, UPCOMING, Wish, movie_day, parse, res_label, resolution
 from ..core.state import utcnow
+from ..core.wishcheck import wanted_book
 from ..sources.arr import ArrError
 from ..sources.sabnzbd import SabError
 from ..sources.tmdb import TmdbError
@@ -95,15 +97,15 @@ async def wishes(c: Ctx = Depends(ctx), stand: str = "", alle: str = "") -> Resp
     data = {"items": [w for w in items if not stand or w.state == stand], "all": len(items), "stand": stand, "alle": alle,
             "count": {s: sum(w.state == s for w in items) for s in STATES}, "states": STATES, "names": lambda o: names(c, o),
             "plan": plan_text(c), "waiting": [w for w in c.hub.store.state.waiting if c.admin or w["chat_id"] == c.uid],
-            "books": book_wishes(c), "held": held(c)}
+            "held": held(c), "may_delete": lambda w: may_delete(c, w), "found": {v.key: v for v in c.hub.wishcheck.closable(mine(c))}}
     if c.hx and c.request.headers.get("hx-target") == "liste":
         return c.html("wuensche_teil.html", **data)
     return c.page("wuensche.html", "wuensche", "Wünsche", **data)
 
 
-def book_wishes(c: Ctx) -> list[Any]:
-    b = c.tools.books
-    return [p for p in b.items if c.admin or p.chat_id == c.uid] if b is not None else []
+def may_delete(c: Ctx, w: Wish) -> bool:
+    """The same rights as in the bot. A book wish is only a note here: everybody may take back their own."""
+    return c.admin or (c.uid in w.owners if w.kind == "book" else c.may("delete") or (c.may("delete_own") and c.uid in w.owners))
 
 
 def held(c: Ctx) -> list[Any]:
@@ -172,6 +174,20 @@ async def search_title(c: Ctx, kind: str, arr_id: int) -> str:
     return text
 
 
+async def search_book(c: Ctx, w: Wish) -> str:
+    if not may_touch(c, w.owners):
+        raise HTTPException(403, "Das ist nicht dein Titel.")
+    if not w.arr_id:
+        raise ArrError(f"{w.title}: Chaptarr lädt noch die Buchdaten, danach wird von allein gesucht.")
+    last = parse(c.hub.db.get(f"search:chaptarr:{w.arr_id}"))
+    if last and utcnow() - last < SEARCH_PAUSE:
+        raise ArrError(f"{w.title}: Die letzte Suche ist noch keine {SEARCH_PAUSE.seconds // 60} Minuten her.")
+    await c.tools.chaptarr.want(w.arr_id)
+    c.hub.db.set(f"search:chaptarr:{w.arr_id}", utcnow().isoformat())
+    c.view.forget()
+    return f"{w.title}: Chaptarr sucht jetzt."
+
+
 async def search_episodes(svc: Any, series_id: int, missing: list[dict]) -> None:
     """A wholly missing season as season pack, else episode by episode. Changes no monitoring."""
     by: dict[int, list[dict]] = {}
@@ -195,17 +211,22 @@ async def search_now(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
 @router.post("/suchen/alle")
 async def search_all(c: Ctx = Depends(ctx)) -> Response:
     """The open wishes with the fewest tries first; not all at once, every search costs indexer limit."""
-    todo = sorted((w for w in await c.view.wishes(None if c.admin else c.uid) if w.state == SEARCHING), key=lambda w: w.tries)[:SEARCH_MANY]
+    return await search_some(c, [w for w in await c.view.wishes(None if c.admin else c.uid) if w.state == SEARCHING])
+
+
+async def search_some(c: Ctx, wishes: list[Wish]) -> Response:
+    todo = sorted(wishes, key=lambda w: w.tries)[:SEARCH_MANY]
     done, last = 0, ""
     for w in todo:
         try:
-            await search_title(c, w.kind, w.arr_id)
+            await (search_book(c, w) if w.kind == "book" else search_title(c, w.kind, w.arr_id))
             done += 1
         except ArrError as e:
             last = str(e)
     if not done:
         return c.note(last or "Es gibt keine offenen Wünsche.", not last)
-    return c.note(f"{done} Suche{'n' if done != 1 else ''} gestartet." + (f" Höchstens {SEARCH_MANY} auf einmal." if len(todo) == SEARCH_MANY else ""),
+    return c.note(f"{done} Suche{'n' if done != 1 else ''} gestartet." + (f" Höchstens {SEARCH_MANY} auf einmal, wegen der Indexer-Limits." if len(wishes) > len(todo) else "")
+                  + (f" {len(todo) - done} nicht: {last}" if last else ""),
                   refresh="neu")
 
 
@@ -245,15 +266,6 @@ async def remove(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
     return c.go("/bibliothek")
 
 
-@router.post("/buch/{ident}/weg")
-async def book_off(ident: str, c: Ctx = Depends(ctx)) -> Response:
-    for p in book_wishes(c):
-        if p.at == ident:
-            c.tools.books.remove(p)
-            return c.note(f"„{p.title}“ wird nicht mehr gesucht.", refresh="neu")
-    raise HTTPException(404, "Diesen Wunsch gibt es nicht mehr.")
-
-
 @router.post("/freigabe/{pid}")
 async def approve(pid: str, c: Ctx = Depends(admin)) -> Response:
     with logged(c, "Freigabe"):
@@ -265,26 +277,21 @@ async def approve(pid: str, c: Ctx = Depends(admin)) -> Response:
 # ---- library ---------------------------------------------------------------------------------------------------------------
 @router.get("/bibliothek")
 async def library(c: Ctx = Depends(ctx), art: str = "", stand: str = "", suche: str = "", seite: int = 1) -> Response:
-    tiles: list[Any] = []
-    books: list[dict] = []
-    if art == "buch" and c.tools.chaptarr is not None:
-        try:
-            books = await c.view.cached("books", c.tools.chaptarr.library, 60)
-        except ArrError as e:
-            c.view.errors["Chaptarr"] = str(e)
-        books = [b for b in books if (b.get("monitored") or book_there(b)) and (not suche or suche.lower() in f"{b.get('title')} {author(b)}".lower())
-                 and (not stand or (stand == "da") == book_there(b))]
-        books.sort(key=lambda b: c.view.sort_key(b.get("title") or ""))
-    else:
-        tiles = [t for t in await c.view.tiles() if (not art or t.kind == {"film": "movie", "serie": "series"}.get(art))
-                 and (not suche or suche.lower() in t.title.lower())
-                 and (not stand or t.complete == (stand == "da")) and (t.have or t.monitored or stand != "fehlt")]
+    items: list[tuple[str, Any]] = []
+    if art != "buch":
+        items += [(t.title, t) for t in await c.view.tiles() if (not art or t.kind == {"film": "movie", "serie": "series"}.get(art))
+                  and (not suche or suche.lower() in t.title.lower())
+                  and (not stand or t.complete == (stand == "da")) and (t.have or t.monitored or stand != "fehlt")]
+    if art in ("", "buch"):
+        items += [(b.get("title") or "?", b) for b in await c.view.books() if (book_there(b) or wanted_book(b))
+                  and (not suche or suche.lower() in f"{b.get('title')} {author(b)}".lower()) and (not stand or (stand == "da") == book_there(b))]
+    if art == "":
+        items.sort(key=lambda x: c.view.sort_key(x[0]))
     per = 60
-    items: list[Any] = books or tiles
     pages = max(1, (len(items) + per - 1) // per)
     seite = max(1, min(seite, pages))
-    images = {(k, m["id"]): m for k, src in (("movie", await c.view.movies()), ("series", await c.view.series())) for m in src} if tiles else {}
-    data = {"tiles": tiles[(seite - 1) * per:seite * per], "books": books[(seite - 1) * per:seite * per], "total": len(items), "art": art,
+    images = {(k, m["id"]): m for k, src in (("movie", await c.view.movies()), ("series", await c.view.series())) for m in src} if art != "buch" else {}
+    data = {"items": [x for _, x in items[(seite - 1) * per:seite * per]], "total": len(items), "art": art,
             "stand": stand, "suche": suche, "seite": seite, "pages": pages, "images": images, "has_books": c.tools.chaptarr is not None,
             "author": author, "book_there": book_there,
             "findings": sum(abgleich.lines(c)[1].values()) if c.admin and not c.hx else 0, "errors": list(c.view.errors.values())}
@@ -297,16 +304,18 @@ def author(b: dict) -> str:
     return (b.get("author") or {}).get("authorName") or b.get("authorTitle") or ""
 
 
-def book_there(b: dict) -> bool:
-    return bool((b.get("statistics") or {}).get("bookFileCount"))
+book_there = has_file
 
 
 @router.get("/bild/{kind}/{arr_id}")
 async def image(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
     """The poster of a title: Radarr's/Sonarr's copy, else where they got it from, else TMDB."""
-    if kind not in ("movie", "series"):
+    if kind not in ("movie", "series", "book") or (kind == "book" and c.tools.chaptarr is None):
         raise HTTPException(404, "Dieses Bild gibt es nicht.")
     keep = {"Cache-Control": "private, max-age=86400"}
+    if kind == "book":
+        got = await c.tools.chaptarr.cover(next((b for b in await c.view.books() if b.get("id") == arr_id), {}))
+        return Response(got[0], media_type=got[1], headers=keep) if got else Response(status_code=404, headers={"Cache-Control": "private, max-age=3600"})
     svc = c.tools._svc(kind)
     if got := await svc.poster(arr_id):
         return Response(got[0], media_type=got[1], headers=keep)
@@ -556,6 +565,10 @@ async def entries(c: Ctx, start: date, end: date, only: set | None) -> list[dict
                 if at and start <= at.date() <= end:
                     out.append({"day": at.date(), "title": m.get("title") or "?", "sub": f"Film, {what}", "have": bool(m.get("hasFile")),
                                 "url": f"/titel/movie/{m.get('id')}", "at": at})
+        for b in await c.view.books() if only is None else ():
+            at = parse(b.get("releaseDate"))
+            if at and start <= at.date() <= end and (wanted_book(b) or book_there(b)):
+                out.append({"day": at.date(), "title": b.get("title") or "?", "sub": f"Buch, {author(b)}", "have": book_there(b), "url": "/bibliothek?art=buch", "at": at})
     except ArrError as e:
         log.info("Kalender: %s", e)
         c.view.errors["Kalender"] = "Der Kalender ist gerade unvollständig."
