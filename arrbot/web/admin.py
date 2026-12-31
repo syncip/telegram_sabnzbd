@@ -18,6 +18,7 @@ from ..core.settings import FIELDS, GROUPS
 from ..core.users import AI_KEYS, BLOCKED, LIMIT_KEYS, PENDING, PERMS, USER, limit_text
 from ..sources.arr import ArrError
 from ..sources.plex import PlexError
+from ..ai.tooltypes import View
 from . import front, probe
 from .account import START, quota
 from .server import Ctx, admin
@@ -176,14 +177,21 @@ async def say(c: Ctx = Depends(admin)) -> Response:
         raise ArrError("Schreib in einem Satz, was gelten soll.")
     c.tools.take_outbox(c.uid)
     a = await c.hub.ask(c.uid, c.uid, text)
+    return await answer(c, a.text or "")
+
+
+async def answer(c: Ctx, text: str) -> Response:
+    """What a tool said, with its questions as buttons and links to the pages that show the rest."""
     web = front.WebFront(c.hub, c.hub.accounts)
     last = c.hub.db.messages(c.uid, 1)
     before = last[0]["id"] if last else 0
-    await web.outbox(c.uid, c.tools.take_outbox(c.uid))
+    items = c.tools.take_outbox(c.uid)
+    pages = list(dict.fromkeys(front.PAGES[x.kind] for x in items if isinstance(x, View) and x.kind in front.PAGES))
+    await web.outbox(c.uid, [x for x in items if not (isinstance(x, View) and x.kind in front.PAGES)])
     boxes = [m for m in reversed(c.hub.db.messages(c.uid, 10)) if m["id"] > before]
     c.hub.db.run("UPDATE messages SET read=1 WHERE uid=? AND id>?", (c.uid, before))
     c.view.forget()
-    return c.html("gesagt.html", text=a.text or "", boxes=boxes)
+    return c.html("gesagt.html", text=text, boxes=boxes, pages=pages)
 
 
 # ---- settings -----------------------------------------------------------------------------------------------------------------

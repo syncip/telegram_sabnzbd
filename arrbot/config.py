@@ -93,6 +93,7 @@ class Config:
     disk_warn_gb: int = 50  # warn admins below this much free space; 0 = off
     unwatched_days: int = 180  # media check: "on the server for a long time" means this many days
     media_paths: str | None = None  # 🎧 listening: "/tv=/media/tv;/movies=/media/movies" (Sonarr path = bot path)
+    links: str | None = None  # "radarr=https://…;sonarr=…": how a browser reaches them, if not by the same machine name
     listen_api_key: str | None = None  # 🎧 listening: OpenAI key; empty = the AI key if the AI is OpenAI
     site_hours: int = 6  # watched websites: look this often; 0 = off
     monitor_minutes: int = 5  # check Radarr/Sonarr/SABnzbd/TMDB/Plex this often, tell admins on outage; 0 = off
@@ -268,6 +269,7 @@ def load_config(env: Mapping[str, str] | None = None, lenient: bool = False) -> 
         disk_warn_gb=_env.number("DISK_WARN_GB", 50),
         unwatched_days=_env.number("UNWATCHED_DAYS", 180),
         media_paths=_env("MEDIA_PATHS"),
+        links=_env("LINKS"),
         listen_api_key=_env("LISTEN_API_KEY") or (llm.api_key if llm.provider == "openai" else None),
         site_hours=_env.number("SITE_CHECK_HOURS", 6),
         monitor_minutes=_env.number("MONITOR_MINUTES", 5),

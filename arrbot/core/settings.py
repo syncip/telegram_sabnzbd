@@ -113,6 +113,7 @@ GROUPS = (
     )),
     Group("system", "Überwachung und System", "Warnungen, Adresse der Seite, Updates, Log", (
         Field("WEB_URL", "Adresse dieser Webseite", "url", hint="für Links in Nachrichten, z. B. http://192.168.1.10:8765"),
+        Field("LINKS", "Adressen zum Öffnen", hint="nur wenn die Links auf „Zustand“ ins Leere führen, z. B. radarr=http://192.168.1.10:7878;sonarr=http://192.168.1.10:8989", more=True),
         Field("DISK_WARN_GB", "Warnen unter … GB freiem Platz", "number", hint="0 = nie", default="50"),
         Field("UNWATCHED_DAYS", "„Nie angeschaut“ ab … Tagen", "number", default="180"),
         Field("MONITOR_MINUTES", "Dienste prüfen alle … Minuten", "number", hint="0 = nie", default="5"),

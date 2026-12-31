@@ -1,6 +1,7 @@
 {% import '_m.html' as m with context %}
 {% for p in site_problems %}<div class="card warn"><div class="row between"><span>{{ p }}</span><a href="/einstellungen">Zu den Einstellungen</a></div></div>{% endfor %}
 {% if telegram_error %}<div class="card warn"><p>{{ telegram_error }}</p></div>{% endif %}
+{% for p in condition[:3] %}<div class="card bad"><div class="row between"><span><strong>{{ p.title }}</strong>{% if p.advice %} {{ p.advice }}{% endif %}</span><a href="/zustand">Zum Zustand</a></div></div>{% endfor %}
 {% for e in errors %}<div class="card bad"><p>{{ e }} Angezeigt wird, was die anderen Dienste melden.</p></div>{% endfor %}
 <div class="tiles">
 <a class="tile y" href="/wuensche?stand=sucht"><b class="num">{{ count.sucht }}</b>werden gesucht</a>

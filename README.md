@@ -68,10 +68,28 @@ verbunden haben; die Seite nennt, wer fehlt. Geschützt ist, was auf „Immer be
 anderes in den letzten 30 Tagen gewünscht hat. Vor dem Löschen erscheint die ganze Liste. Regeln gehen als Satz („Filme, die alle
 gesehen haben, nach 60 Tagen löschen“) und fragen vorher, solange du sie nicht ausdrücklich auf „Ohne Nachfrage“ stellst.
 **Doppeltes** zeigt alle Fassungen eines Titels nebeneinander: Auflösung, Ton, Größe, Laufzeit, Ordner. Du wählst je Titel oder mit einer Regel für
-alle, was bleibt (zum Beispiel 1080p, Deutsch und mehrsprachig). Verschiedene Schnittfassungen gelten nicht als doppelt, und die einzige
+alle, was bleibt. Die Regel hat zwei Stufen: Erst, was sein **muss** (Ton, Auflösung mindestens und höchstens, Größe je Stunde), dann, was davon
+**das Beste** ist: der Kompromiss (die kleinste Datei, deren Bild noch gut genug ist), das beste Bild oder die kleinste Datei. HEVC und AV1 brauchen
+für dasselbe Bild weniger Bitrate, das ist eingerechnet. Ein Videoformat, das der Medienserver nicht kennt, gewinnt nie. Zu jeder Datei steht, warum
+sie geht. Doppelte Bücher aus Chaptarr sind dabei: Dasselbe Format zweimal ist doppelt, EPUB und PDF nebeneinander bleiben, wenn du nichts anderes
+wählst. Gesucht wird im Hintergrund, die letzte Liste ist sofort da. Vor dem Löschen wird noch einmal nachgesehen. Verschiedene Schnittfassungen gelten nicht als doppelt, und die einzige
 deutsche Fassung wird nie zum Löschen vorgeschlagen.
 
 Doppeltes löscht Jellyfin nur, wenn die Dateien in verschiedenen Ordnern liegen, sonst wäre auch die gute weg.
+
+### Zustand
+
+Zeigt, was nicht stimmt, warum und was hilft: Dienste, die nicht antworten, Warnungen von Radarr, Sonarr und Chaptarr auf Deutsch erklärt, wenig
+Speicherplatz, hängende oder nicht überwachte Wünsche, Bücher-Ordner, Abgleich, Updates. Dazu gibt es Links an die richtige Stelle und, wo es
+geht, einen Knopf zum Beheben. Was sich von selbst repariert hat, steht darunter. Weitere Reiter: Verbrauch mit Limit-Empfehlung, Monatsbericht,
+Aktivität, Freigaben und Nachfragen, Protokoll, Version.
+
+**Links zu Radarr & Co.:** Steht in den Einstellungen ein Docker-Name (`http://radarr:7878`), nimmt die Seite den Rechner, auf dem sie selbst läuft,
+und denselben Port. Passt das nicht, trägst du die Adressen unter *Einstellungen → Überwachung und System → Adressen zum Öffnen* ein (`LINKS`).
+
+### Was zu mir passt
+
+Unter „Mein Konto“ stellt jeder selbst ein, was vorgeschlagen wird, wann der Wochenrückblick kommt, wie lange Ruhe ist und worauf er wartet.
 
 ## Telegram-Bot
 

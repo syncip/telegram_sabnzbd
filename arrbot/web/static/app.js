@@ -105,6 +105,14 @@ document.addEventListener("htmx:afterSwap", (e) => {
   e.detail.target.querySelectorAll("[data-summe]").forEach(sum);
   kept = [];
 });
+// what was folded out stays folded out
+let unfolded = [];
+document.addEventListener("htmx:beforeSwap", (e) => {
+  if (e.detail.target.id === "liste") unfolded = [...e.detail.target.querySelectorAll("details[id][open]")].map((d) => d.id);
+});
+document.addEventListener("htmx:afterSwap", (e) => {
+  if (e.detail.target.id === "liste") unfolded.forEach((id) => { const d = document.getElementById(id); if (d) d.open = true; });
+});
 // what somebody is typing right now is not swept away by a list that refreshes itself
 document.addEventListener("htmx:beforeSwap", (e) => {
   const a = document.activeElement, t = e.detail.target;

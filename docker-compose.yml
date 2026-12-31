@@ -38,6 +38,9 @@ services:
       WEB_PORT: "8765"
       # Adresse, unter der ihr die Seite öffnet, z. B. "http://192.168.1.10:8765" (für Links in Telegram). Leer = ohne Links
       WEB_URL: ""
+      # Adressen, unter denen dein Browser Radarr & Co. öffnet (Links auf der Webseite). Leer = gleicher Rechner, gleicher Port.
+      # Z. B. "radarr=http://192.168.1.10:7878;sonarr=http://192.168.1.10:8989" (auch chaptarr, sabnzbd, jellyfin)
+      LINKS: ""
 
       # --- Telegram (optional: ohne Token läuft nur die Webseite) ---------------
       # Token von @BotFather

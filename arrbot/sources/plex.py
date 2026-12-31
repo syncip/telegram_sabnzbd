@@ -312,7 +312,7 @@ class Plex:
         params: dict[str, Any] = {"includeGuids": 1}
         if episodes:
             params["type"] = 4
-        return (await self._srv(a, f"/library/sections/{key}/all", **params)).get("Metadata") or []
+        return (await self._srv(a, f"/library/sections/{key}/all", timeout=120.0, **params)).get("Metadata") or []
 
     async def delete_media(self, a: Account, rating_key: str, media_id: int) -> None:
         """Delete one version (file) of a title. Needs "allow media deletion" on the server."""
@@ -346,6 +346,10 @@ class Plex:
     async def metadata(self, a: Account, rating_key: str) -> dict:
         items = (await self._srv(a, f"/library/metadata/{rating_key}")).get("Metadata") or [{}]
         return items[0]
+
+    async def details(self, a: Account, keys: list[str]) -> list[dict]:
+        """Several titles with their audio tracks in one request."""
+        return (await self._srv(a, f"/library/metadata/{','.join(keys)}", timeout=60.0)).get("Metadata") or []
 
     async def episodes(self, a: Account, rating_key: str) -> list[dict]:
         return (await self._srv(a, f"/library/metadata/{rating_key}/allLeaves")).get("Metadata") or []

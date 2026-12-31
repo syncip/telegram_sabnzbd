@@ -99,6 +99,7 @@ class FakeWorld:
         # indexers: what they say about their limits (None: they say nothing)
         self.ix = {"ix1": {"key": "eins", "hits": 40, "max": 200, "grabs": 5, "gmax": 50, "say": True, "error": None},
                    "ix2": {"key": "zwei", "hits": 0, "max": 100, "grabs": 0, "gmax": 20, "say": False, "error": None}}
+        self.warnings: dict[str, list[dict]] = {}  # app -> what it says about itself
         self.arr_indexers: list[dict] = [{"id": 1, "name": "Schatzkarte", "enable": True, "enableInteractiveSearch": True, "implementation": "Newznab",
                                           "fields": [{"name": "baseUrl", "value": "http://ix1"}, {"name": "categories", "value": [2030, 2040, 5030, 5040]}]}]
         self.ix_queries: list[tuple[str, dict]] = []
@@ -110,6 +111,7 @@ class FakeWorld:
                          for n in ("radarr", "sonarr")}
         self.formats = {"radarr": [], "sonarr": []}
         self.books: dict[int, dict] = {}
+        self.book_files: dict[int, list[dict]] = {}
         self.book(501, "Tiefdruck", "Mara Beispiel", foreign="b1")
         self._library()
 
@@ -379,7 +381,10 @@ class FakeWorld:
         if p == "/indexer":
             return self.arr_indexers
         if p == "/health":
-            return []
+            return self.warnings.get(app, [])
+        if p in ("/indexer/testall", "/downloadclient/testall"):
+            self.warnings.pop(app, None)
+            return [{"id": 1, "isValid": True}]
         if p == "/manualimport":
             return [{"path": f"/downloads/{x['title']}.mkv", "size": 5 * GB, "quality": {}, "languages": [], "rejections": [],
                      "episodes": [x["episode"]] if "episode" in x else []} for x in self.queue[app] if x["downloadId"] == q["downloadId"]]
@@ -568,11 +573,18 @@ class FakeWorld:
         if p == "/command":
             self.commands.append(("chaptarr", body))
             return {"id": self._id(), "name": body["name"], "status": "queued"}
+        if p == "/bookfile":
+            return self.book_files.get(int(q["bookId"]), [])
+        if method == "DELETE" and (m := re.fullmatch(r"/bookfile/(\d+)", p)):
+            for i, files in self.book_files.items():
+                self.book_files[i] = [f for f in files if f["id"] != int(m[1])]
+            self.deleted.append(("chaptarr", m[1]))
+            return {}
         shelf = list(self.books.values()) if q.get("mediaType") != "audiobook" else []
         if m := re.fullmatch(r"/book/(\d+)", p):
             return self.books.get(int(m[1]))
         return {"/system/status": {"version": "0.9"}, "/queue": {"records": self.queue["chaptarr"]}, "/health": [],
-                "/rootfolder": [{"path": "/books", "ebook": True}], "/diskspace": [], "/book": shelf, "/book/lookup": shelf[:1], "/bookfile": [],
+                "/rootfolder": [{"path": "/books", "ebook": True}], "/diskspace": [], "/book": shelf, "/book/lookup": shelf[:1], 
                 "/release": [], "/qualityprofile": [], "/indexer": []}.get(p, {} if method in ("POST", "PUT") else None)
 
     # ---- SABnzbd, indexers --------------------------------------------------------------------------------------
@@ -727,6 +739,9 @@ class FakeWorld:
             return box(Metadata=out)
         if path == "/library/recentlyAdded":
             return box(Metadata=[self._plex_movie(t, x, tok) for t, x in self.on_server["movie"].items()])
+        if m := re.fullmatch(r"/library/metadata/(\d+(?:,\d+)+)", path):
+            got = [self._plex(host, method, f"/library/metadata/{i}", q, body, req) for i in m[1].split(",")]
+            return box(Metadata=[x for g in got for x in g["MediaContainer"]["Metadata"]])
         if m := re.fullmatch(r"/library/metadata/(\d+)(/allLeaves)?", path):
             i = int(m[1])
             if m[2]:

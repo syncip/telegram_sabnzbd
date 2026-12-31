@@ -7,8 +7,9 @@ What counts as "the same" is decided by the content Plex measured, not by file n
     threshold (default 97 %) it is a duplicate. Somewhat below (down to threshold - 10) it might be
     another cut (Extended, Director's Cut): the bot only offers it one by one and asks. Further apart:
     different content, left alone.
-Which version stays: preferred audio language first (default German, then English), then the preferred
-resolution (default the highest), then the higher bitrate. Both can be changed by the admin.
+Which version stays: first what must be (`misses`: audio, resolution from/to, size), then what "the best" means
+(`goal`): "mix" = the smallest file whose picture is still good enough, "quality" = preferred audio, then
+resolution, then bitrate, "small" = the smallest file. All of it can be changed by the admin.
 
 Deleting goes through Plex (the server setting "Allow media deletion" must be on). Radarr/Sonarr rescan
 the title afterwards, so they notice which file is left.
@@ -21,11 +22,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import books
 from .media import size_text
 
 DEFAULT_PREFS = {"languages": ["de", "en"], "resolutions": ["2160", "1080", "720", "576", "480", "sd"],
                  "language_first": True, "similarity": 97,
-                 "multi": False, "small": False, "per_resolution": False}
+                 "multi": False, "small": False, "per_resolution": False,
+                 "one_format": False,  # books: one of every format stays
+                 "must_languages": [], "min_res": 0, "max_res": 0, "max_gb_hour": 0,  # what a version must have (0 = does not matter)
+                 "goal": "quality", "enough": "mid",
+                 "trust_names": False}  # recognised by its name and just as long: counts as the same
+START = {"must_languages": ["de"], "min_res": 1080, "goal": "mix"}  # as long as nobody has chosen anything
+ENOUGH = {"low": 2500, "mid": 4500, "high": 8000}  # kbit/s of H.264 at 1080p from which the picture is good enough
+RES_SHARE = {"2160": 2.5, "1080": 1.0, "720": 0.5}  # other resolutions need this share of it
+CODEC_GAIN = {"HEVC": 1.7, "H265": 1.7, "AV1": 2.1, "VP9": 1.5, "VC1": 0.9, "MPEG4": 0.7, "MSMPEG4V3": 0.6, "MPEG2VIDEO": 0.5, "MPEG2": 0.5}
+ODD = ("NONE", "UNKNOWN", "VVC", "H266")  # the server does not know the video: it will hardly play it
 LANG = {"ger": "de", "deu": "de", "de": "de", "german": "de", "deutsch": "de", "eng": "en", "en": "en",
         "english": "en", "englisch": "en", "fre": "fr", "fra": "fr", "fr": "fr", "spa": "es", "es": "es",
         "ita": "it", "it": "it", "jpn": "ja", "ja": "ja"}
@@ -44,6 +55,18 @@ def load_prefs(raw: str | None) -> dict:
         except ValueError:
             pass
     return out
+
+
+def wish(raw: str | None) -> dict:
+    """The saved wish, or what most people want if nobody has changed anything yet."""
+    p = load_prefs(raw)
+    try:
+        saved = json.loads(raw or "{}")
+    except ValueError:
+        saved = {}
+    if "goal" not in saved and all(p[k] == DEFAULT_PREFS[k] for k in ("languages", "resolutions", "language_first", "multi", "small")):
+        p.update(START)
+    return p
 
 
 def norm_resolution(r: Any) -> str:
@@ -75,10 +98,29 @@ class Version:
     guess: bool = False  # the title was only recognised by its name
     arr: str = ""  # Radarr | Sonarr: the file it knows
     home: str = ""  # folder of the title that Radarr/Sonarr look into
+    fmt: str = ""  # books: epub, pdf …
 
     @property
     def key(self) -> str:
         return f"{self.rating_key}:{self.media_id}"
+
+    @property
+    def height(self) -> int:
+        return int(self.resolution) if self.resolution.isdigit() else 480
+
+    @property
+    def odd(self) -> bool:
+        return self.codec in ODD
+
+    @property
+    def picture(self) -> float:
+        """Bitrate as if it were H.264: newer codecs need less for the same picture."""
+        rate = self.bitrate or (self.size * 8 / self.duration if self.duration else 0)
+        return rate * CODEC_GAIN.get(self.codec, 1.0)
+
+    @property
+    def gb_hour(self) -> float:
+        return self.size / 2**30 / (self.duration / 3_600_000) if self.duration else 0.0
 
     @property
     def res_text(self) -> str:
@@ -87,6 +129,10 @@ class Version:
     @property
     def sound(self) -> str:
         return " + ".join([LANG_NAME.get(x, x) for x in self.languages] + (["unbekannt"] if self.open_audio else [])) or "Ton unbekannt"
+
+    @property
+    def head(self) -> str:
+        return self.fmt.upper() if self.fmt else f"{self.res_text}, {self.sound}"
 
     @property
     def label(self) -> str:
@@ -125,14 +171,65 @@ def similarity(a: Version, b: Version) -> float:
     return 100.0 * min(a.duration, b.duration) / max(a.duration, b.duration)
 
 
+def good_enough(v: Version, prefs: dict) -> bool:
+    return v.picture >= ENOUGH.get(str(prefs.get("enough")), ENOUGH["mid"]) * RES_SHARE.get(v.resolution, 0.25)
+
+
+def misses(v: Version, prefs: dict) -> list[str]:
+    """What this version lacks of what it must have, worst first."""
+    out = [f"Kein Ton auf {LANG_NAME.get(x, x)}" for x in prefs.get("must_languages") or [] if x not in v.languages]
+    low, high, big = (prefs.get(k) or 0 for k in ("min_res", "max_res", "max_gb_hour"))
+    if low and v.height < low:
+        out.append(f"Unter {'4K' if low == 2160 else f'{low}p'}")
+    if high and v.height > high:
+        out.append(f"Über {'4K' if high == 2160 else f'{high}p'}")
+    if big and v.gb_hour > big:
+        out.append(f"Mehr als {big:g} GB pro Stunde")
+    return out
+
+
 def rank(v: Version, prefs: dict) -> tuple:
+    """Smaller is better. First that it can be played, then what it must have, then what "the best" means."""
+    low, high, big = (prefs.get(k) or 0 for k in ("min_res", "max_res", "max_gb_hour"))
+    must = (v.odd, sum(x not in v.languages for x in prefs.get("must_languages") or []), max(0, low - v.height),
+            bool(high and v.height > high), bool(big and v.gb_hour > big))
+    return must + _best(v, prefs)
+
+
+def _best(v: Version, prefs: dict) -> tuple:
     langs = prefs.get("languages") or []
     lang = min((langs.index(x) for x in v.languages if x in langs), default=len(langs))
     resolutions = prefs.get("resolutions") or DEFAULT_PREFS["resolutions"]
     res = resolutions.index(v.resolution) if v.resolution in resolutions else len(resolutions)
     first = (lang, res) if prefs.get("language_first", True) else (res, lang)
     more = 0 if prefs.get("multi") and len(v.languages) > 1 else 1
-    return (*first, more, v.size, -v.bitrate) if prefs.get("small") else (*first, more, -v.bitrate, -v.size)
+    if prefs.get("goal") == "small":
+        return (lang, more, v.size, -v.picture)
+    if prefs.get("goal") == "mix":
+        enough = good_enough(v, prefs)
+        return (lang, not enough, more if enough else 1, v.size if enough else -v.picture, -v.picture)
+    return (*first, more, v.size, -v.bitrate) if prefs.get("small") else (*first, more, -v.picture, -v.size)
+
+
+def reason(v: Version, best: Version, prefs: dict) -> str:
+    """Why this one goes and the other one stays."""
+    have = misses(best, prefs)
+    if lacks := [x for x in misses(v, prefs) if x not in have]:
+        return ", ".join(lacks)
+    if v.odd and not best.odd:
+        return "Videoformat unbekannt, läuft vielleicht nicht"
+    more = v.size - best.size
+    bigger = f"{size_text(more)} größer" if more > 0 else ""
+    if prefs.get("goal") == "mix":
+        if good_enough(v, prefs) and bigger:
+            return f"{bigger}, das kleinere Bild ist gut genug" if v.height > best.height else f"{bigger}, das Bild der anderen reicht"
+        if not good_enough(v, prefs) and good_enough(best, prefs):
+            return "Bild zu stark verkleinert"
+    if v.height < best.height:
+        return "Geringere Auflösung"
+    if prefs.get("goal") != "small" and v.picture < best.picture:
+        return "Schwächeres Bild"
+    return bigger or "Weniger passend"
 
 
 def versions_of(meta: dict) -> list[Version]:
@@ -227,7 +324,7 @@ class Group:
 
     id: str
     name: str
-    kind: str  # movie | series
+    kind: str  # movie | series | book
     show: str  # title of the show
     ext: tuple[str, int | str] | None
     versions: list[Version]
@@ -235,6 +332,7 @@ class Group:
     why: dict[str, str] = field(default_factory=dict)  # key -> why it stays although it is not the best one
     better: dict[str, Version] = field(default_factory=dict)  # key -> the version that stays instead of it
     ask: set[str] = field(default_factory=set)  # stays, but a person might see it differently
+    lacks: list[str] = field(default_factory=list)  # what even the best version does not have
 
     @property
     def tvdb(self) -> int | None:
@@ -291,6 +389,7 @@ def plan(g: Group, prefs: dict) -> None:
     g.versions.sort(key=lambda v: rank(v, prefs))
     g.drop, g.why, g.better, g.ask = set(), {}, {}, set()
     best = g.versions[0]
+    g.lacks = misses(best, prefs)
     cuts: list[list[Version]] = []  # what stays of each length, best first
     for v in g.versions:
         cut = next((c for c in cuts if similarity(c[0], v) >= threshold), None)
@@ -308,7 +407,7 @@ def plan(g: Group, prefs: dict) -> None:
         german = any("de" in x.languages for x in cut)
         if v.locked:
             g.why[v.key] = v.locked
-        elif v.guess:
+        elif v.guess and not (prefs.get("trust_names") and similarity(cut[0], v) >= max(99.0, threshold)):
             g.why[v.key] = "Nur am Namen erkannt"
             g.ask.add(v.key)
         elif not german and "de" in v.languages:
@@ -322,7 +421,62 @@ def plan(g: Group, prefs: dict) -> None:
             g.why[v.key] = "Beste in dieser Auflösung"
             cut.append(v)
         else:
+            g.why[v.key] = reason(v, cut[0], prefs)
             g.drop.add(v.key)
+
+
+# ---- books ---------------------------------------------------------------------------------------------------------
+def collect_books(shelf: list[dict], prefs: dict) -> list[Group]:
+    """shelf: [{"id", "title", "author", "files": [{"id", "path", "size"}]}]. The same book may have several entries in Chaptarr."""
+    by: dict[tuple, list[dict]] = {}
+    for b in shelf:
+        by.setdefault(books._key({"title": b["title"], "authorTitle": b["author"]}), []).append(b)
+    out = []
+    for same in by.values():
+        seen: dict[str, Version] = {}
+        for b in same:
+            for f in b["files"]:
+                path = str(f.get("path") or "")
+                seen.setdefault(path or str(f["id"]), Version(f"buch{b['id']}", f["id"], b["title"], path, int(f.get("size") or 0), 0, "", 0,
+                                                              fmt=books.ext_of(path.replace("\\", "/")) or "Buch"))
+        if len(seen) < 2:
+            continue
+        vs = list(seen.values())
+        out.append(Group(min(v.key for v in vs), " – ".join(x for x in (same[0]["title"], same[0]["author"]) if x), "book", "", None, vs))
+        plan_books(out[-1], prefs)
+    return out
+
+
+def _numbers(path: str) -> list[str]:
+    """The numbers in a file name; "Titel (1).epub" is a copy, not a first volume."""
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return re.findall(r"\d+", re.sub(r"[ _]\(\d\)$", "", name))
+
+
+def plan_books(g: Group, prefs: dict) -> None:
+    """Only a second file of the same format in the same entry is surely too much. Everything else a person decides."""
+    order = {f: i for i, f in enumerate(books.FORMATS)}
+    g.versions.sort(key=lambda v: (order.get(v.fmt, len(order)), -v.size))
+    g.drop, g.why, g.better, g.ask = set(), {}, {}, set()
+    stay: list[Version] = []
+    for v in g.versions:
+        better = next((x for x in stay if x.fmt == v.fmt), stay[0] if stay and prefs.get("one_format") else None)
+        if better is None:
+            if stay:
+                g.better[v.key], g.why[v.key] = stay[0], "Anderes Format"
+            stay.append(v)
+            continue
+        g.better[v.key] = better
+        if v.rating_key != better.rating_key:
+            g.why[v.key] = "Eigener Eintrag in Chaptarr, vielleicht eine andere Ausgabe"
+        elif _numbers(v.file) != _numbers(better.file):
+            g.why[v.key] = "Andere Zahl im Dateinamen, vielleicht ein anderer Band"
+        else:
+            g.why[v.key] = "Dasselbe noch einmal" if v.fmt == better.fmt else "Anderes Format"
+            g.drop.add(v.key)
+            continue
+        g.ask.add(v.key)
+        stay.append(v)
 
 
 def find(metas: list[dict], prefs: dict) -> DupeJob:
@@ -341,14 +495,37 @@ def find(metas: list[dict], prefs: dict) -> DupeJob:
 
 
 # ---- texts -----------------------------------------------------------------------------------
+def _res(n: int) -> str:
+    return "4K" if n == 2160 else f"{n}p"
+
+
+def must_text(prefs: dict) -> str:
+    out = []
+    if prefs.get("must_languages"):
+        out.append("Ton auf " + " und ".join(LANG_NAME.get(x, x) for x in prefs["must_languages"]))
+    if prefs.get("min_res"):
+        out.append(f"mindestens {_res(prefs['min_res'])}")
+    if prefs.get("max_res"):
+        out.append(f"höchstens {_res(prefs['max_res'])}")
+    if prefs.get("max_gb_hour"):
+        out.append(f"höchstens {prefs['max_gb_hour']:g} GB pro Stunde")
+    return ", ".join(out)
+
+
 def prefs_text(prefs: dict) -> str:
+    must = must_text(prefs)
+    if prefs.get("goal") in ("mix", "small"):
+        best = "die kleinste Datei, deren Bild noch gut genug ist" if prefs["goal"] == "mix" else "die kleinste Datei"
+        more = "; mehrere Sprachen bevorzugt" if prefs.get("multi") else ""
+        more += "; je Auflösung bleibt eine" if prefs.get("per_resolution") else ""
+        return (f"Muss haben: {must or 'nichts Bestimmtes'}. Davon bleibt {best}{more}. Gleich ab {prefs.get('similarity'):g} % gleicher Laufzeit.")
     langs = " vor ".join(LANG_NAME.get(x, x) for x in prefs.get("languages") or []) or "egal"
     res = prefs.get("resolutions") or []
     res_t = " vor ".join(("4K" if r == "2160" else f"{r}p" if r.isdigit() else r.upper()) for r in res[:3])
     more = "".join(text for k, text in (("multi", "; mehrere Sprachen bevorzugt"), ("small", "; sonst die kleinere Datei"),
                                         ("per_resolution", "; je Auflösung bleibt eine")) if prefs.get(k))
     order = "Sprache zuerst" if prefs.get("language_first", True) else "Auflösung zuerst"
-    return (f"Behalten wird: {langs}; Auflösung {res_t}; {order}{more}. Gleich ab {prefs.get('similarity')} % "
+    return ((f"Muss haben: {must}. " if must else "") + f"Behalten wird: {langs}; Auflösung {res_t}; {order}{more}. Gleich ab {prefs.get('similarity')} % "
             "gleicher Laufzeit.")
 
 
@@ -432,6 +609,12 @@ def summary(job: DupeJob, cancelled: bool = False) -> str:
             lines.append("Tipp: In Plex unter Einstellungen → Bibliothek „Löschen von Medien durch Clients "
                          "erlauben“ einschalten.")
     return "\n".join(lines)
+
+
+def res_number(text: Any) -> int:
+    """'1080p oder besser' -> 1080, 'egal' -> 0."""
+    m = re.search(r"4k|uhd|2160|1080|720|576|480", str(text or "").lower())
+    return int(norm_resolution(m[0])) if m else 0
 
 
 def parse_resolutions(text: str) -> list[str]:

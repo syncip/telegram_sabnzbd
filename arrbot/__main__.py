@@ -148,8 +148,10 @@ async def serve(data_dir: str, port: int) -> None:
                                            proxy_headers=False, server_header=False, timeout_graceful_shutdown=5))
     server.capture_signals = contextlib.nullcontext  # type: ignore[method-assign] - handled here, the services end too
     for sig in (signal.SIGTERM, signal.SIGINT):
-        with contextlib.suppress(NotImplementedError):  # Windows
+        try:
             asyncio.get_running_loop().add_signal_handler(sig, setattr, server, "should_exit", True)
+        except NotImplementedError:  # Windows
+            signal.signal(sig, lambda *_: setattr(server, "should_exit", True))
     web = asyncio.create_task(server.serve())
     ended = asyncio.create_task(_ended(site, web))
     log.info("Webseite: http://<Adresse des Servers>:%s", port)

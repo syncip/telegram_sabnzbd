@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from ..sources.arr import ArrError
 from ..sources.plex import PlexError
-from . import dupes
+from . import books, dupes
 from .cleanup import Rule
 from .mediamgr import PROTECT_DAYS
 from .media import Report, Title
@@ -47,12 +48,24 @@ def pick(report: Report, what: str, days: int) -> list[Title]:
 # ---- duplicates -----------------------------------------------------------------------------------------------------
 @dataclass
 class Scan:
-    """What the server showed, before any wish is applied: changing the wish does not ask the server again."""
+    """What is there more than once, before any wish is applied: changing the wish does not ask the server again."""
 
     server: str = ""
     metas: list[dict] = field(default_factory=list)
     pending: int = 0  # audio tracks still to be asked
     known: dict[str, tuple[str, str, int]] = field(default_factory=dict)  # file name -> (Radarr | Sonarr, path inside the title's folder, size)
+    near: list[str] = field(default_factory=list)  # Jellyfin: every file in the folders of these titles
+    books: list[dict] = field(default_factory=list)  # for dupes.collect_books
+
+    def without(self, keys: set[str]) -> None:
+        """These versions were just deleted."""
+        gone = {str((p[0].get("file") if (p := x.get("Part") or [{}]) else "") or "") for m in self.metas for x in m.get("Media") or []
+                if f"{m.get('ratingKey')}:{x.get('id')}" in keys}
+        for m in self.metas:
+            m["Media"] = [x for x in m.get("Media") or [] if f"{m.get('ratingKey')}:{x.get('id')}" not in keys]
+        self.near = [f for f in self.near if f not in gone]
+        for b in self.books:
+            b["files"] = [f for f in b["files"] if f"buch{b['id']}:{f['id']}" not in keys]
 
 
 def folder(path: str) -> str:
@@ -71,6 +84,8 @@ def doubles(scan: Scan, prefs: dict) -> list[dupes.Group]:
             for x in m.get("Media") or []:
                 for p in x.get("Part") or []:
                     folders.setdefault(folder(slashes(p.get("file") or "")), set()).add(p.get("file") or "")
+        for f in scan.near:
+            folders.setdefault(folder(slashes(f)), set()).add(f)
     for g in out:
         for v in g.versions:
             path = slashes(v.file)
@@ -87,30 +102,102 @@ def doubles(scan: Scan, prefs: dict) -> list[dupes.Group]:
                     v.locked = "Im selben Ordner liegt noch mehr, Jellyfin würde alles löschen"
         if any(v.locked for v in g.versions):
             dupes.plan(g, prefs)
+    return out + dupes.collect_books(scan.books, prefs)
+
+
+KEEP = ("type", "ratingKey", "title", "year", "Guid", "duration", "parentIndex", "index", "grandparentTitle", "grandparentRatingKey", "_show", "_library")
+KEEP_MEDIA = ("id", "videoResolution", "duration", "bitrate", "videoCodec")
+
+
+def paths(m: dict) -> list[str]:
+    return [p["file"] for x in m.get("Media") or [] for p in x.get("Part") or [] if p.get("file")]
+
+
+def only_doubles(metas: list[dict]) -> tuple[list[dict], list[str]]:
+    """(titles that matter for duplicates, every file in their folders): thousands of others need not be looked at with every click."""
+    twice = [m for g in dupes.groups(metas) for m in g]
+    ids, files, names = {id(m) for m in twice}, {f for m in twice for f in paths(m)}, {dupes._name_key(m) for m in twice if m.get("type") != "episode"} - {None}
+    # a file that is in two titles, a title recognised only by its name: the others decide with
+    keep = [m for m in metas if id(m) in ids or not files.isdisjoint(paths(m)) or m.get("type") != "episode" and dupes._name_key(m) in names]
+    homes, near = {folder(slashes(f)) for f in files}, []
+    for f in (f for m in metas for f in paths(m)):
+        at = folder(slashes(f))
+        while at and at not in homes and "/" in at:
+            at = at.rsplit("/", 1)[0]
+        if at in homes:
+            near.append(f)
+    slim = [{**{k: m[k] for k in KEEP if k in m}, "Media": [
+        {**{k: x[k] for k in KEEP_MEDIA if k in x}, "Part": [{k: p[k] for k in ("file", "size", "Stream") if k in p} for p in x.get("Part") or []]}
+        for x in m.get("Media") or []]} for m in keep]
+    return slim, near
+
+
+async def scan(servers: Servers, radarr: Any, sonarr: Any, chaptarr: Any = None, step: Callable[..., None] = lambda *a: None) -> Scan:
+    step("Plex oder Jellyfin wird gelesen")
+    server, metas, pending = await servers.versions(step)
+    metas, near = only_doubles(metas)
+    out = Scan(server, metas, pending, near=near if server == "Jellyfin" else [])
+    files = {slashes(f).rsplit("/", 1)[-1].lower() for m in metas for f in paths(m)}
+
+    def know(name: str, f: dict) -> None:
+        rel = slashes(f.get("relativePath") or "")
+        if rel and (last := rel.rsplit("/", 1)[-1].lower()) in files:
+            out.known[last] = (name, rel, int(f.get("size") or 0))
+
+    async def from_radarr() -> None:
+        for m in await radarr.library():
+            know("Radarr", m.get("movieFile") or {})
+
+    async def from_sonarr() -> None:
+        shows = {g.tvdb for g in dupes.collect(metas, dupes.DEFAULT_PREFS) if g.tvdb}
+        mine = [s for s in await sonarr.library() if s.get("tvdbId") in shows] if shows else []
+        await each(mine, lambda s: sonarr.episode_files(s["id"]), lambda s, got: [know("Sonarr", f) for f in got],
+                   lambda n: step("Sonarr wird gefragt, was es verwaltet", n, len(mine)))
+
+    async def from_chaptarr() -> None:
+        shelf = [b for b in await chaptarr.library() if b.get("id") and books.has_file(b)]
+        got: list[dict] = []
+        await each(shelf, lambda b: chaptarr.files(b["id"]), lambda b, files: got.append(
+            {"id": b["id"], "title": b.get("title") or "?", "author": (b.get("author") or {}).get("authorName") or b.get("authorTitle") or "",
+             "files": [{"id": f["id"], "path": f.get("path") or "", "size": f.get("size") or 0} for f in files if f.get("id")]}),
+            lambda n: step("Bücher werden verglichen", n, len(shelf)))
+        twice = {v.rating_key for g in dupes.collect_books(got, dupes.DEFAULT_PREFS) for v in g.versions}
+        out.books = [b for b in got if f"buch{b['id']}" in twice]
+
+    if server and radarr or server and sonarr:
+        step("Radarr und Sonarr werden gefragt, was sie verwalten")
+    for on, look in ((server and radarr, from_radarr), (server and sonarr, from_sonarr), (chaptarr, from_chaptarr)):
+        if on:
+            try:
+                await look()
+            except ArrError as e:
+                log.info("Doppeltes, %s: %s", look.__name__, e)
     return out
 
 
-async def scan(servers: Servers, radarr: Any, sonarr: Any) -> Scan:
-    """Plex first: both servers usually show the same files, and only Plex deletes a single file safely."""
-    there = await servers.contents()
-    server = next((s for s in ("Plex", "Jellyfin") if s in there.metas), None)
-    if server is None:
-        return Scan()
-    out = Scan(server, there.metas[server], there.pending)
+async def each(items: list, ask: Callable[[Any], Any], take: Callable[[Any, Any], Any], step: Callable[[int], None]) -> None:
+    """One request per item, a few at the same time."""
+    sem, done = asyncio.Semaphore(6), 0
+
+    async def one(x: Any) -> None:
+        nonlocal done
+        async with sem:
+            take(x, await ask(x))
+        done += 1
+        step(done)
+
+    await asyncio.gather(*(one(x) for x in items))
+
+
+def to_json(s: Scan) -> dict:
+    return asdict(s)
+
+
+def from_json(raw: dict | None) -> Scan | None:
     try:
-        for m in await radarr.library() if radarr else ():
-            f = m.get("movieFile") or {}
-            if rel := slashes(f.get("relativePath") or ""):
-                out.known[rel.rsplit("/", 1)[-1].lower()] = ("Radarr", rel, int(f.get("size") or 0))
-        shows = {g.tvdb for g in dupes.collect(out.metas, dupes.DEFAULT_PREFS) if g.tvdb} if sonarr else set()
-        for s in await sonarr.library() if shows else ():
-            if s.get("tvdbId") in shows:
-                for f in await sonarr.episode_files(s["id"]):
-                    if rel := slashes(f.get("relativePath") or ""):
-                        out.known[rel.rsplit("/", 1)[-1].lower()] = ("Sonarr", rel, int(f.get("size") or 0))
-    except ArrError as e:
-        log.info("Welche Dateien Radarr und Sonarr kennen: %s", e)
-    return out
+        return Scan(**raw) if raw else None
+    except TypeError:  # from another version
+        return None
 
 
 def loses(g: dupes.Group, gone: set[str]) -> str:
@@ -122,9 +209,10 @@ def loses(g: dupes.Group, gone: set[str]) -> str:
 
 
 async def delete_copies(servers: Servers, radarr: Any, sonarr: Any, items: list[tuple[dupes.Group, set[str]]],
-                        step: Callable[[], None] = lambda: None) -> list[str]:
-    """Returns what did not work. Radarr/Sonarr look at the folders again afterwards."""
+                        step: Callable[[], None] = lambda: None, chaptarr: Any = None, deleted: set[str] | None = None) -> list[str]:
+    """Returns what did not work; deleted: collects what is gone. Radarr/Sonarr look at the folders again afterwards."""
     failed: list[str] = []
+    deleted = set() if deleted is None else deleted
     done: list[tuple[dupes.Group, set[str]]] = []
     for g, keys in items:
         gone = set()
@@ -134,17 +222,28 @@ async def delete_copies(servers: Servers, radarr: Any, sonarr: Any, items: list[
             try:
                 if v.locked:
                     raise PlexError(v.locked)
-                if servers.plex_owner():
+                if g.kind == "book":
+                    if chaptarr is None:
+                        raise PlexError("Chaptarr ist nicht mehr verbunden.")
+                    await chaptarr.delete_file(int(v.media_id))
+                elif servers.plex_owner():
                     await servers.plex.delete_media(servers.plex_owner(), v.rating_key, v.media_id)
                 elif servers.jelly is not None:
                     await servers.jelly.delete(str(v.media_id))
                 else:
                     raise PlexError("Plex ist nicht mehr verbunden.")
                 gone.add(v.key)
-            except PlexError as e:
+                deleted.add(v.key)
+            except (PlexError, ArrError) as e:
                 failed.append(f"{g.name}: {e}")
             step()
-        if gone:
+        if gone and g.kind == "book":  # an entry without any file left would be loaded again
+            for entry in {v.rating_key for v in g.versions if v.key in gone} - {v.rating_key for v in g.versions if v.key not in gone}:
+                try:
+                    await chaptarr.unwant(int(entry.removeprefix("buch")))
+                except ArrError as e:
+                    failed.append(f"{g.name}: Chaptarr sucht das Buch noch ({e})")
+        elif gone:
             done.append((g, gone))
     try:
         await _tell_arr(radarr, sonarr, done)

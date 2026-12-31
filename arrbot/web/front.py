@@ -40,6 +40,13 @@ def to_html(text: str, style: str) -> str:
     return "".join(out).replace("\n", "<br>")
 
 
+# what Telegram draws as a message is a page of its own here
+PAGES = {"downloads": ("Downloads", "/downloads"), "calendar": ("Kalender", "/kalender"), "users": ("Nutzer", "/nutzer"), "usercard": ("Nutzer", "/nutzer"),
+         "cleanup": ("Aufräumen", "/aufraeumen"), "media": ("Aufräumen", "/aufraeumen"), "notify": ("Mein Konto", "/ich"), "plex_link": ("Mein Konto", "/ich"),
+         "stats": ("Verbrauch", "/zustand/verbrauch"), "check": ("Zustand", "/zustand"), "admin": ("Zustand", "/zustand"), "disk": ("Zustand", "/zustand"),
+         "activity": ("Aktivität", "/zustand/aktivitaet"), "approvals": ("Freigaben", "/zustand/regeln"), "profile": ("Was zu mir passt", "/ich/vorlieben")}
+
+
 class WebFront:
     name = "web"
 
@@ -70,6 +77,14 @@ class WebFront:
                 self.hub.db.message(uid, x.text, rows, "plain")
             elif isinstance(x, View) and x.kind == "file":
                 await self.files(uid, x.arg)
+            elif isinstance(x, View) and x.kind == "html":
+                self.hub.db.message(uid, x.arg, None, "html")
+            elif isinstance(x, View) and x.kind == "plex" and (x.arg or {}).get("html"):
+                self.hub.db.message(uid, x.arg["html"], None, "html")
+            elif isinstance(x, View) and x.kind == "plex" and (x.arg or {}).get("text"):
+                self.hub.db.message(uid, x.arg["text"], None, "plain")
+            elif isinstance(x, View) and x.kind in PAGES:
+                self.hub.db.message(uid, f"Das findest du auf der Seite „{PAGES[x.kind][0]}“.", None, "plain")
 
 
 def flow_rows(flow: Flow) -> Rows:

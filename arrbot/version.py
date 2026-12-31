@@ -14,9 +14,15 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "3.2.0"
+__version__ = "3.3.0"
 
 CHANGES = {
+    "3.3.0": "🧹 „Doppelt“ öffnet sofort: Gesucht wird im Hintergrund, mit viel weniger Anfragen an Plex. Doppelte Bücher sind dabei. "
+             "Die Auswahl ist jetzt gestuft: erst, was sein muss (Ton, Auflösung von/bis, Größe), dann, was davon das Beste ist. "
+             "Neu ist der Kompromiss: die kleinste Datei, deren Bild noch gut genug ist. Zu jeder Datei steht, warum sie geht. "
+             "🩺 Neue Seite „Zustand“: was nicht stimmt, warum, was hilft, mit Links und Knöpfen zum Beheben; dazu Verbrauch, Monatsbericht, "
+             "Aktivität, Freigaben und Protokoll. 🔗 Jeder Titel führt zu Plex, Jellyfin, Radarr, Sonarr, TMDB und IMDb. "
+             "Auf der Webseite geht jetzt auch: deutschen Ton prüfen und austauschen, Bücher herunterladen, Geschmack, Wochenrückblick und Ruhezeit",
     "3.2.0": "✅ Wünsche prüfen: Die Webseite sagt, welche offenen Wünsche schon erfüllt sind (Plex, Jellyfin, Radarr, Sonarr, Chaptarr) "
              "und schließt sie auf Knopfdruck. Bessere Qualität zählt als erfüllt, bei Serien zählen nur die gewünschten Staffeln. "
              "Mehrere Wünsche lassen sich zusammen suchen oder löschen. 📚 Bücher aus Chaptarr stehen bei Wünschen, Bibliothek und Kalender. "

@@ -49,6 +49,7 @@ class Web:
         self.ai = FakeAI(ai or (lambda s, p: "{}"))
         monkeypatch.setattr("arrbot.core.hub.make_provider", lambda _c: self.ai)
         self.path, self.cfg = tmp_path, cfg
+        self.wait = 30.0  # seconds a page waits for slow work; tests want the result
 
     def run(self, fn, start=False, accounts=True):
         async def go():
@@ -56,6 +57,7 @@ class Web:
             self.site = Site(Settings(str(self.path), {}), db)
             self.site.patience = 0
             self.hub = Hub(config(self.path, **self.cfg), db)
+            self.hub.report.wait = self.hub.twice.wait = self.hub.condition.wait = self.wait
             self.app = create_app(self.site)
             self.site.attach(self.hub)
             self.users = self.hub.users

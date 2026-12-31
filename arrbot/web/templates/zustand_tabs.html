@@ -1,0 +1,1 @@
+<div class="seg">{% for key, label in tabs %}<a href="/zustand{{ '/' ~ key if key else '' }}" {% if key == tab %}class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>

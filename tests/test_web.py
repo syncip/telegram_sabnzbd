@@ -1,5 +1,6 @@
 """Every page of the web interface: who gets in, what is shown, what may be changed."""
 
+import os
 import re
 
 import pytest
@@ -9,8 +10,9 @@ from arrbot.config import WEB_ADMIN
 from .webworld import ADMIN, LENA, PASSWORD, Browser, Web
 
 PAGES = ("/", "/wuensche", "/bibliothek", "/bibliothek?art=buch", "/bibliothek?stand=fehlt", "/downloads", "/kalender", "/meldungen", "/ich", "/neu",
-         "/teil/uebersicht", "/teil/fuss", "/teil/downloads")
-ADMIN_PAGES = ("/indexer", "/abgleich", "/aufraeumen", "/aufraeumen?liste=doppelt", "/aufraeumen?liste=nie", "/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen", "/einstellungen/radarr?neu=1", "/einstellungen/telegram", "/einstellungen/plan", "/einstellungen/medien/stand")
+         "/ich/vorlieben", "/teil/uebersicht", "/teil/fuss", "/teil/downloads")
+ADMIN_PAGES = ("/zustand", "/zustand/teil", "/zustand/verbrauch", "/zustand/monat", "/zustand/aktivitaet", "/zustand/aktivitaet?art=users&tage=30&wer=2",
+               "/zustand/regeln", "/zustand/protokoll", "/zustand/version", "/indexer", "/abgleich", "/aufraeumen", "/aufraeumen?liste=doppelt", "/aufraeumen?liste=nie", "/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen", "/einstellungen/radarr?neu=1", "/einstellungen/telegram", "/einstellungen/plan", "/einstellungen/medien/stand")
 
 
 def test_every_page_renders(tmp_path, monkeypatch):
@@ -141,7 +143,7 @@ def test_settings_never_show_keys_and_are_tested(tmp_path, monkeypatch):
         assert "bad" in (await w.admin.post("/einstellungen/radarr/test", {"RADARR_URL": "http://radarr"})).text
         r = await w.admin.post("/einstellungen/plan", {"SEARCH_PLAN": "jede Minute", "AUTOPILOT": "on"})
         assert "verstehe ich nicht" in r.text and not s.has("SEARCH_PLAN")
-        assert (tmp_path / "settings.json").stat().st_mode & 0o077 == 0
+        assert os.name == "nt" or (tmp_path / "settings.json").stat().st_mode & 0o077 == 0
         assert (await w.lena.post("/einstellungen/radarr", {"RADARR_URL": "http://boese"}, hx=False)).status_code == 403
         assert s.get("RADARR_URL") == "http://radarr"
 

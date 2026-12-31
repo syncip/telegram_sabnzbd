@@ -1,5 +1,6 @@
 {% extends 'basis.html' %}{% block main %}
 <div class="head"><div><h1>Mein Konto</h1><p>{{ user.name }}{% if login and login != user.name %}, angemeldet als {{ login }}{% endif %}{% if cap %}. Höchste Qualität: {{ quality_label(cap) }}{% endif %}</p></div><form method="post" action="/abmelden"><input type="hidden" name="csrf" value="{{ ctx.csrf }}"><button>Abmelden</button></form></div>
+<a class="card" href="/ich/vorlieben" style="text-decoration:none"><strong>Was zu mir passt</strong><span class="sub">Geschmack für Vorschläge, Wochenrückblick, Ruhezeit und worauf du wartest</span></a>
 <div class="grid2"><div id="plex">{% with code='', error='' %}{% include 'ich_plex.html' %}{% endwith %}</div>
 {% if has_jelly %}<div id="jellyfin">{% with error='' %}{% include 'ich_jellyfin.html' %}{% endwith %}</div>{% endif %}
 {% if has_telegram %}<div id="telegram_ich" hx-get="/ich/telegram" hx-trigger="load" hx-target="this"></div>{% endif %}

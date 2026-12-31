@@ -90,12 +90,14 @@ class MediaTools:
         return Final("")
 
     def _dupe_prefs(self) -> dict:
-        return dupes.load_prefs(self.cleanup.setting("dupes") if self.cleanup else None)
+        return dupes.wish(self.cleanup.setting("dupes") if self.cleanup else None)
 
     async def _t_admin_duplicates(self, chat_id: int, action: str = "scan", kind: str = "all",
                                   similarity: float | None = None, languages: list[str] | None = None,
                                   resolutions: str | None = None, language_first: bool | None = None, multi: bool | None = None,
-                                  small: bool | None = None, per_resolution: bool | None = None) -> Final:
+                                  small: bool | None = None, per_resolution: bool | None = None, goal: str | None = None,
+                                  must_languages: list[str] | None = None, min_resolution: str | None = None,
+                                  max_resolution: str | None = None) -> Final:
         prefs = self._dupe_prefs()
         changed = False
         if similarity is not None:
@@ -107,6 +109,18 @@ class MediaTools:
         if resolutions:
             prefs["resolutions"] = dupes.parse_resolutions(resolutions)
             changed = True
+        if languages or resolutions or language_first is not None or small is not None:  # an order was named, so it decides
+            prefs.update(goal="quality", min_res=0, max_res=0, must_languages=[])
+        if goal in ("mix", "quality", "small"):
+            prefs["goal"] = goal
+            changed = True
+        if must_languages is not None:
+            prefs["must_languages"] = [x for x in (dupes.norm_language(v) for v in must_languages) if x]
+            changed = True
+        for key, res in (("min_res", min_resolution), ("max_res", max_resolution)):
+            if res is not None:
+                prefs[key] = dupes.res_number(res)
+                changed = True
         for key, on in (("language_first", language_first), ("multi", multi), ("small", small), ("per_resolution", per_resolution)):
             if on is not None:
                 prefs[key] = bool(on)

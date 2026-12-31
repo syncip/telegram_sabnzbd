@@ -1,0 +1,3 @@
+{% import '_m.html' as m with context %}
+<div class="card" data-sucht role="status" hx-get="{{ url }}" hx-trigger="load delay:2s" hx-target="this" hx-swap="outerHTML"><p>{{ fortschritt[0] or 'Die Bibliothek wird gelesen' }}{% if fortschritt[2] %}: {{ fortschritt[1]|num }} von {{ fortschritt[2]|num }}{% endif %} …</p>{% if fortschritt[2] %}{{ m.bar(100 * fortschritt[1] / fortschritt[2]) }}{% endif %}
+<p class="sub small">{{ 'Beim ersten Mal dauert das bei großen Bibliotheken etwas. Das Ergebnis erscheint hier von selbst, du kannst die Seite auch verlassen.' if erstes else 'Bis dahin siehst du die letzte Liste.' }}</p></div>

@@ -352,12 +352,17 @@ def build_admin_specs() -> list[ToolSpec]:
             "similarity (Prozent gleiche Laufzeit, Standard 97), languages (Reihenfolge, z. B. [\"de\",\"en\"]), "
             "resolutions (Text, z. B. \"1080p vor 4K\"), language_first (Sprache wichtiger als Auflösung), multi (mehrere Tonspuren bevorzugen, \"deutsch + multi\"), "
             "small (sonst kleinere Datei), per_resolution (je Auflösung eine behalten). "
+            "Besser als eine Reihenfolge: must_languages (muss enthalten), min_resolution/max_resolution (\"1080p oder besser\", \"egal\"), "
+            "goal mix (Kompromiss: kleinste Datei mit gutem Bild), quality (bestes Bild), small (kleinste Datei). "
             "action list: nur anzeigen (\"zeig mir die Duplikate\") – ganze Liste mit Dateien, löschen nur per Button.",
             obj({"action": {"type": "string", "enum": ["scan", "list", "settings"]},
                  "kind": {"type": "string", "enum": ["movie", "series", "all"]},
                  "similarity": {"type": "number"}, "languages": {"type": "array", "items": {"type": "string"}},
                  "resolutions": {"type": "string"}, "language_first": {"type": "boolean"}, "multi": {"type": "boolean"},
-                 "small": {"type": "boolean"}, "per_resolution": {"type": "boolean"}}),
+                 "small": {"type": "boolean"}, "per_resolution": {"type": "boolean"},
+                 "goal": {"type": "string", "enum": ["mix", "quality", "small"]},
+                 "must_languages": {"type": "array", "items": {"type": "string"}},
+                 "min_resolution": {"type": "string"}, "max_resolution": {"type": "string"}}),
         ),
         ToolSpec(
             "admin_storage",

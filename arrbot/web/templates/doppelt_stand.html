@@ -1,2 +1,2 @@
 {% import '_m.html' as m with context %}
-<div class="card" hx-get="/aufraeumen/doppelt/stand" hx-trigger="load delay:2s" hx-target="this" hx-swap="outerHTML"><p>{{ running.n|num }} von {{ running.of|num }} Dateien gelöscht.</p>{{ m.bar(100 * running.n / ([running.of, 1]|max)) }}</div>
+<div class="card" hx-get="/aufraeumen/doppelt/stand" hx-trigger="load delay:2s" hx-target="this" hx-swap="outerHTML"><p>{% if running.prueft %}Vor dem Löschen wird noch einmal nachgesehen …{% else %}{{ running.n|num }} von {{ running.of|num }} Dateien gelöscht.{% endif %}</p>{{ m.bar(100 * running.n / ([running.of, 1]|max)) }}</div>

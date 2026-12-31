@@ -17,7 +17,8 @@ from .db import Database
 
 log = logging.getLogger(__name__)
 
-DETAILS = 1000  # titles per round whose audio tracks are asked from Plex (one request each, then remembered)
+DETAILS = 4000  # titles per round whose audio tracks are asked from Plex, then remembered
+AT_ONCE = 40  # of them in one request
 CODE_NAME = {"de": "German", "en": "English", "fr": "French", "es": "Spanish", "it": "Italian", "ja": "Japanese"}
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS server_audio (media TEXT PRIMARY KEY, langs TEXT NOT NULL);"
@@ -126,20 +127,11 @@ class Servers:
         return t
 
     async def _plex(self, acc: plex.Account, out: Contents) -> None:
-        metas: list[dict] = []
-        shows: dict[str, Shown] = {}
-        for s in await self.plex.sections(acc):
-            if s.get("type") == "movie":
-                metas += [m | {"_library": s.get("title")} for m in await self.plex.section_items(acc, s["key"])]
-            elif s.get("type") == "show":
-                for m in await self.plex.section_items(acc, s["key"]):
-                    if tvdb := plex._ids(m)[1]:
-                        shows[str(m.get("ratingKey"))] = self._title(out, "Plex", "series", tvdb, m.get("title") or "?", m.get("year"))
-                metas += [m | {"_library": s.get("title")} for m in await self.plex.section_items(acc, s["key"], episodes=True)]
-        out.metas["Plex"] = metas = await self._audio(acc, metas, out)
+        metas, known = await self._lists(acc)
+        shows = {k: self._title(out, "Plex", "series", tvdb, m.get("title") or "?", m.get("year")) for k, (tvdb, m) in known.items()}
+        out.metas["Plex"] = metas
+        out.pending = await self._audio(acc, metas)
         for m in metas:
-            if show := shows.get(str(m.get("grandparentRatingKey"))):
-                m["_show"] = show.ext  # the same show in two libraries is one show
             files = [self._plex_file(x) for x in m.get("Media") or []]
             if m.get("type") == "episode":
                 show = shows.get(str(m.get("grandparentRatingKey")))
@@ -148,44 +140,87 @@ class Servers:
             elif tmdb := plex._ids(m)[0]:
                 self._title(out, "Plex", "movie", tmdb, m.get("title") or "?", m.get("year")).files.extend(files)
 
+    async def _lists(self, acc: plex.Account) -> tuple[list[dict], dict[str, tuple[int, dict]]]:
+        """All films and episodes of Plex, and its shows: {key: (TVDB id, show)}."""
+        libs = await self.plex.sections(acc)
+        ask = [(s, what) for s in libs for what in {"movie": ("films",), "show": ("shows", "episodes")}.get(s.get("type"), ())]
+        got = await asyncio.gather(*(self.plex.section_items(acc, s["key"], episodes=what == "episodes") for s, what in ask))
+        metas: list[dict] = []
+        shows: dict[str, tuple[int, dict]] = {}
+        for (s, what), items in zip(ask, got):
+            if what == "shows":
+                shows |= {str(m.get("ratingKey")): (tvdb, m) for m in items if (tvdb := plex._ids(m)[1])}
+            else:
+                metas += [m | {"_library": s.get("title")} for m in items]
+        for m in metas:
+            if show := shows.get(str(m.get("grandparentRatingKey"))):
+                m["_show"] = show[0]  # the same show in two libraries is one show
+        return metas, shows
+
+    async def versions(self, step: Callable[..., None]) -> tuple[str, list[dict], int]:
+        """For duplicates: (server, its titles, how many of them have audio tracks still to be asked). Only one server: both usually
+        show the same files, and only Plex deletes a single file safely. Audio tracks only of what is there more than once."""
+        if acc := self.plex_owner():
+            metas, _ = await self._lists(acc)
+            twice = [m for g in dupes.groups(metas) for m in g]
+            return "Plex", metas, await self._audio(acc, twice, lambda n, of: step("Tonspuren werden gelesen", n, of))
+        if self.jelly:
+            out = Contents()
+            await self._jelly(out)
+            return "Jellyfin", out.metas["Jellyfin"], 0
+        return "", [], 0
+
     @staticmethod
     def _plex_file(m: dict) -> File:
         parts = m.get("Part") or []
         langs = m.get("_langs")
         return File(_res(m.get("videoResolution")), langs, str(parts[0].get("file") or "") if parts else "", "Plex")
 
-    async def _audio(self, acc: plex.Account, metas: list[dict], out: Contents) -> list[dict]:
-        """The lists come without audio tracks. They are asked once per file and remembered."""
+    async def _audio(self, acc: plex.Account, metas: list[dict], step: Callable[[int, int], None] = lambda n, of: None) -> int:
+        """The lists come without audio tracks. They are asked once per file and remembered. Returns how many are left for next time."""
         known = {r["media"]: r["langs"] for r in self.db.all("SELECT * FROM server_audio")}
 
         def key(m: dict) -> str:
             return f"{m.get('id')}:{sum(int(p.get('size') or 0) for p in m.get('Part') or [])}"
 
         new = [m for m in metas if any(key(x) not in known for x in m.get("Media") or [])]
-        out.pending = max(0, len(new) - DETAILS)
-        sem = asyncio.Semaphore(6)
+        ask = list(dict.fromkeys(str(m.get("ratingKey")) for m in new[:DETAILS]))
+        sem, done = asyncio.Semaphore(4), 0
 
-        async def one(m: dict) -> None:
-            async with sem:
-                try:
-                    full = await self.plex.metadata(acc, str(m.get("ratingKey")))
-                except PlexError as e:
-                    log.info("Tonspuren von %s: %s", m.get("title"), e)
-                    return
-            for x in (full or {}).get("Media") or []:
+        def learn(full: list[dict]) -> None:
+            for x in (x for m in full for x in m.get("Media") or []):
                 langs = [s.get("languageCode") or s.get("language") or "" for p in x.get("Part") or [] for s in p.get("Stream") or []
                          if s.get("streamType") == 2]
                 known[key(x)] = ",".join(langs) if langs else "?"
                 self.db.run("INSERT OR REPLACE INTO server_audio VALUES (?,?)", (key(x), known[key(x)]))
 
-        await asyncio.gather(*(one(m) for m in new[:DETAILS]))
+        async def some(keys: list[str]) -> None:
+            nonlocal done
+            async with sem:
+                try:
+                    full = await self.plex.details(acc, keys)
+                except PlexError as e:
+                    log.info("Tonspuren von %s Titeln: %s", len(keys), e)
+                    full = []
+                learn(full)
+                for k in set(keys) - {str(m.get("ratingKey")) for m in full}:  # one that is gone can spoil the whole answer
+                    try:
+                        learn([await self.plex.metadata(acc, k)])
+                    except PlexError as e:
+                        log.info("Tonspuren von %s: %s", k, e)
+                        if "nicht erreichbar" in str(e):
+                            break
+                done += len(keys)
+                step(done, len(ask))
+
+        await asyncio.gather(*(some(ask[i:i + AT_ONCE]) for i in range(0, len(ask), AT_ONCE)))
         for m in metas:
             for x in m.get("Media") or []:
                 raw = known.get(key(x))
                 x["_langs"] = names(raw.split(",")) if raw else None
                 if raw and x.get("Part"):  # for dupes.find
                     x["Part"][0]["Stream"] = [{"streamType": 2, "languageCode": c} for c in raw.split(",") if c != "?"]
-        return metas
+        return max(0, len(new) - DETAILS)
 
     async def _jelly(self, out: Contents) -> None:
         assert self.jelly is not None

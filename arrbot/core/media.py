@@ -156,13 +156,25 @@ async def _series_languages(sonarr: Any, series: list[Title], errors: list[str])
     await asyncio.gather(*(one(t) for t in series))
 
 
+def _or_raise(x: Any) -> list:
+    if isinstance(x, BaseException):
+        raise x
+    return x
+
+
 async def collect(radarr: Any, sonarr: Any, plex_client: Any, accounts: list[Any],
                   german_check: bool = True) -> Report:
     titles: list[Title] = []
     errors: list[str] = []
+
+    async def nothing() -> list:
+        return []
+
+    films, shows, *watched = await asyncio.gather(radarr.library() if radarr else nothing(), sonarr.library() if sonarr else nothing(),
+                                                  *(plex_client.library(a) for a in accounts), return_exceptions=True)
     if radarr:
         try:
-            for m in await radarr.library():
+            for m in _or_raise(films):
                 t = Title(
                     "movie", m["id"], m.get("title", "?"), m.get("year"), m.get("sizeOnDisk") or 0,
                     _dt(m.get("added")), bool(m.get("monitored")), 1 if m.get("hasFile") else 0,
@@ -177,7 +189,7 @@ async def collect(radarr: Any, sonarr: Any, plex_client: Any, accounts: list[Any
             errors.append(str(e))
     if sonarr:
         try:
-            for s in await sonarr.library():
+            for s in _or_raise(shows):
                 st = s.get("statistics") or {}
                 t = Title(
                     "series", s["id"], s.get("title", "?"), s.get("year"), st.get("sizeOnDisk") or 0,
@@ -192,9 +204,9 @@ async def collect(radarr: Any, sonarr: Any, plex_client: Any, accounts: list[Any
 
     plex_ok = failed = False
     by_key = {(t.kind, t.ext_id): t for t in titles if t.ext_id}
-    for a in accounts:
+    for a, items in zip(accounts, watched):
         try:
-            items = await plex_client.library(a)
+            _or_raise(items)
         except Exception as e:  # noqa: BLE001 - one broken account must not hide the rest
             errors.append(f"Plex ({a.username}): {e}" if hasattr(a, "server_url") else f"Jellyfin ({a.username}): {e}")
             failed = True

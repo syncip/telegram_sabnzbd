@@ -1,0 +1,9 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>{{ title }}</h1></div></div>
+{% include 'zustand_tabs.html' %}
+{% if seg or form == 'wer' %}<div class="row"><div class="seg">{% for url, label, on in seg %}<a href="{{ url }}" {% if on %}class="on" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</div>
+{% if form == 'wer' %}<form method="get" class="row"><input type="hidden" name="art" value="{{ art }}"><input type="hidden" name="tage" value="{{ tage }}"><label class="sr" for="wer">Nutzer</label><select id="wer" name="wer"><option value="">Alle Nutzer</option>{% for u in people %}<option value="{{ u.id }}" {% if u.id == who %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select><button class="small-btn">Zeigen</button></form>{% endif %}</div>{% endif %}
+<section class="card bericht"><p>{{ text|msg('html') }}</p></section>
+{% if form == 'limits' %}<div class="grid2"><section class="card"><p>{{ advice|msg }}</p>{% if can %}<div class="row"><button type="button" hx-post="/zustand/limits" hx-vals='{"was":"all"}' hx-confirm="Diese Limits übernehmen?">Alles übernehmen</button><button type="button" hx-post="/zustand/limits" hx-vals='{"was":"total"}'>Nur Gesamt</button><button type="button" hx-post="/zustand/limits" hx-vals='{"was":"standard"}'>Nur pro Nutzer</button></div>{% endif %}</section>
+<section class="card"><p>{{ recipes_text|msg('html') }}</p>{% for r in recipes %}<div class="row between"><span>{{ r.name }}</span><button type="button" class="small-btn" hx-post="/zustand/werkzeug" hx-vals='{{ {"name": r.name}|tojson }}' hx-confirm="Dieses Werkzeug löschen?">Löschen</button></div>{% endfor %}</section></div>{% endif %}
+{% endblock %}

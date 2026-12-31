@@ -14,7 +14,6 @@ from starlette.exceptions import HTTPException
 from ..core import tidy
 from ..core.tidy import DOUBLE, LISTS, NEVER, SEEN, STALE
 from ..sources.arr import ArrError
-from ..sources.plex import PlexError
 from . import doppelt
 from .server import Ctx, admin
 
@@ -46,7 +45,9 @@ def days_of(raw: object, what: str) -> int:
 
 async def load(c: Ctx, what: str, days: int, fresh: bool = False) -> list[Line]:
     out = []
-    report = await c.hub.media_report(fresh=fresh)
+    report = await (c.hub.report.fresh() if fresh else c.hub.report.get())
+    if report is None:
+        raise ArrError(c.hub.report.error or "Die Bibliothek wird noch gelesen. Bitte einen Moment warten.")
     kept = c.hub.rules.kept()
     for t in tidy.pick(report, what, days):
         when = f"zuletzt {c.view.ago(t.last_viewed)}" if t.last_viewed else f"geladen {c.view.ago(t.added)}" if t.added else ""
@@ -55,28 +56,34 @@ async def load(c: Ctx, what: str, days: int, fresh: bool = False) -> list[Line]:
     return out
 
 
-async def data(c: Ctx, what: str, days: int, fresh: bool = False) -> dict:
-    error, counts, lines, twice = "", {}, [], {}
-    try:
-        report = await c.hub.media_report(fresh=fresh)
+async def data(c: Ctx, what: str, days: int) -> dict:
+    """Never waits long: what is not known yet is read in the background, the page follows by itself."""
+    error, counts, lines, twice, state = "", {}, [], {}, c.hub.report
+    if what == DOUBLE:
+        if state.stale:
+            state.start()
+        twice = await doppelt.data(c, c.request.query_params)
+        report = state.value
+    else:
+        if c.hub.twice.stale:  # most people look at that list next
+            c.hub.twice.start()
+        report = await state.get()
+    if report is not None:
         counts = {k: len(tidy.pick(report, k, days_of(days if k == what else 0, k))) for k in (SEEN, STALE, NEVER)}
         error = "; ".join(report.errors)
-        if what == DOUBLE:
-            twice = await doppelt.data(c, c.request.query_params)
-        else:
+        if what != DOUBLE:
             lines = await load(c, what, days)
-    except (ArrError, PlexError) as e:
-        error = str(e)
-    if twice:
-        counts[DOUBLE] = twice["found"]
-    elif hit := c.view._cache.get("doppelt"):
-        counts[DOUBLE] = len(doppelt.Doubles(c, hit[1]).groups)
+    if state.error and what != DOUBLE:
+        error = state.error
+    if d := doppelt.known(c):
+        counts[DOUBLE] = len(d.groups)
     elif c.hub.compare.last.get("counts"):  # the last comparison knows it without asking the server again
         counts[DOUBLE] = sum(r.copies for r in c.hub.compare.rows())
     linked = {a.user_id for a in c.hub.servers.accounts()}
     return {**twice, "what": what, "days": days, "all_days": DAYS, "lists": LISTS, "counts": counts, "lines": lines[:PER], "total": len(lines), "error": error,
             "missing": [u.name or str(u.id) for u in c.users.users.values() if c.users.is_allowed(u.id) and u.id not in linked],
-            "linked": len(linked), "stoppt": what in (STALE, NEVER) and bool(c.hub.media_state["report"] and c.hub.media_state["report"].failed)}
+            "linked": len(linked), "stoppt": what in (STALE, NEVER) and bool(report and report.failed),
+            "liest": what != DOUBLE and state.running, "liest_erst": report is None, "liest_was": state.progress}
 
 
 def rules_data(c: Ctx) -> dict:
@@ -90,6 +97,13 @@ async def page(c: Ctx = Depends(admin), liste: str = SEEN, tage: str = "") -> Re
     if c.hx:
         return c.html("aufraeumen_teil.html", **d)
     return c.page("aufraeumen.html", "aufraeumen", "Aufräumen", **d, **rules_data(c))
+
+
+@router.get("/aufraeumen/liest")
+async def reading(c: Ctx = Depends(admin)) -> Response:
+    if c.hub.report.running:
+        return c.html("aufraeumen_sucht.html", url="/aufraeumen/liest", fortschritt=c.hub.report.progress, erstes=c.hub.report.value is None)
+    return Response("", headers={"HX-Trigger": "neu"})
 
 
 @router.post("/aufraeumen/pruefen")
@@ -117,7 +131,7 @@ async def delete(c: Ctx = Depends(admin)) -> Response:
     what, days = str(f.get("liste")), days_of(f.get("tage"), str(f.get("liste")))
     hits = await chosen(c, f, what, days, fresh=True)
     ids = {x.id for x in hits}
-    failed = await c.hub.delete_titles([t for t in (await c.hub.media_report()).titles if f"{t.service}:{t.arr_id}" in ids])
+    failed = await c.hub.delete_titles([t for t in c.hub.report.value.titles if f"{t.service}:{t.arr_id}" in ids])
     c.view.forget()
     c.hub.compare.soon()
     log.info("Aufgeräumt von %s: %s Titel, %s nicht", c.uid, len(hits) - len(failed), len(failed))

@@ -42,6 +42,7 @@ CSP = ("default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 
 NAV = (("/", "uebersicht", "Übersicht", False), ("/wuensche", "wuensche", "Wünsche", False),
        ("/bibliothek", "bibliothek", "Bibliothek", False), ("/downloads", "downloads", "Downloads", False),
        ("/kalender", "kalender", "Kalender", False), ("/indexer", "indexer", "Indexer", True), ("/aufraeumen", "aufraeumen", "Aufräumen", True), ("/nutzer", "nutzer", "Nutzer", True),
+       ("/zustand", "zustand", "Zustand", True),
        ("/einstellungen", "einstellungen", "Einstellungen", True))
 
 
@@ -260,6 +261,7 @@ ICONS = {
     "abgleich": '<path d="M4 8h13l-4-4M20 16H7l4 4"/>',
     "aufraeumen": '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
     "nutzer": '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M16 4a4 4 0 010 8M18 14c2 1 4 4 4 7"/>',
+    "zustand": '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
     "einstellungen": '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.4"/><circle cx="9" cy="17" r="2.4"/>',
     "meldungen": '<path d="M6 17V10a6 6 0 0112 0v7l2 2H4zM10 21h4"/>',
     "ich": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>',
@@ -285,9 +287,9 @@ def create_app(site: Site) -> FastAPI:
 
     app.state.render = render
 
-    from . import abgleich, account, admin as admin_pages, aufraeumen, doppelt, indexer, neu, pages, wuensche, zaehler
+    from . import abgleich, account, admin as admin_pages, aufraeumen, doppelt, indexer, neu, pages, vorlieben, wuensche, zaehler, zustand
 
-    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen, doppelt, wuensche):
+    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen, doppelt, wuensche, zustand, vorlieben):
         app.include_router(part.router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

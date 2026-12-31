@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from . import (activity, adminview as admin_view, approval, arrhealth, autopilot, cleanup, debuglog, diagnose, downloads, extras, german, guard,
+from . import (activity, adminview as admin_view, approval, arrhealth, autopilot, cleanup, condition, debuglog, diagnose, downloads, extras, german, guard,
                health, inbox as inbox_mod, langpick, listen, media, mediamgr, monthly, profiles, qprofiles, sitewatch, tidy,
                tracker as tracker_mod, watch, wishlist)
 from .. import version
@@ -41,6 +41,8 @@ from .clock import Clock
 from .compare import Compare
 from .db import Database
 from .indexers import Indexers
+from .later import Later
+from .overview import Overview
 from .profiles import ProfileStore
 from .servers import JellyAccount, Servers
 from .state import Store, Tracked, utcnow
@@ -214,6 +216,12 @@ class Hub:
         self.arr_services = {s.kind: s for s in (self.sonarr, self.radarr, tools.chaptarr) if s is not None}
         self.update_state: dict = {"latest": None, "told": None}
         self.media_state: dict = {"report": None, "days": cfg.unwatched_days}
+        # for the page: who watched what (without asking for every file's language), what is there twice
+        self.report = Later(lambda: self.collect_report(german_check=False), self.run_later, timedelta(minutes=10))
+        self.condition = Later(lambda: condition.look(self, Overview(self)), self.run_later, timedelta(minutes=5))
+        self.twice = Later(self.look_for_doubles, self.run_later, timedelta(hours=1))
+        if (old := self.db.get("dupes:scan")) and (found := tidy.from_json(old.get("scan"))):
+            self.twice.value, self.twice.at = found, datetime.fromisoformat(old["at"])
         self.disk_warned: set[str] = set()
         self.buttons_file = Path(cfg.data_dir) / "buttons.json"
 
@@ -811,11 +819,16 @@ class Hub:
         for msg in self.monitor.update(checks):
             log.warning("Überwachung: %s", msg)
             name = msg.split(" ")[1]
+            if msg.startswith("✅"):
+                self.healed(msg)
             if self.inbox.quiet and name not in CORE_SERVICES:
                 (self.inbox.resolve(f"down:{name}") if msg.startswith("✅") else self.inbox.add(f"down:{name}", msg))
             else:
                 await self.tell_admins(msg)
         await self.arr_health_round()
+
+    def healed(self, text: str) -> None:
+        condition.healed(self.db, text, utcnow().isoformat())
 
     async def arr_health_round(self) -> None:
         """Sonarr/Radarr/Chaptarr warnings: new ones (fixed if harmless), and what is gone."""
@@ -828,11 +841,14 @@ class Hub:
                 if fix := await arrhealth.auto_fix(svc, issue):
                     if "✅" in fix:  # fixed by itself: no need to tell
                         log.info("%s: %s – %s", issue.service, issue.message, fix)
+                        self.healed(f"{issue.service}: {issue.message} (neu getestet, geht wieder)")
                         continue
                     text += "\n" + fix
             if issue.source == "IndexerCategories" and issue.indexer_id is not None and self.pilot and svc is not None:
                 try:  # only adds search categories: more hits, nothing else changes
-                    log.info("%s", await arrhealth.add_subcategories(svc, issue.indexer_id))
+                    done = await arrhealth.add_subcategories(svc, issue.indexer_id)
+                    log.info("%s", done)
+                    self.healed(done.split(" Am besten", 1)[0])
                     continue
                 except ArrError as e:
                     text += f"\n❌ Unterkategorien eintragen ging nicht: {e}"
@@ -897,7 +913,7 @@ class Hub:
             ds = await extras.disks(self.radarr, self.sonarr, self.tools.chaptarr)
             if not extras.low_disks(ds, rule.low_space_gb):
                 return []
-        hits = cleanup.matches(rule, await self.media_report(fresh=fresh), self.rules.kept())
+        hits = cleanup.matches(rule, await (self.report.fresh() if fresh else self.report.get()), self.rules.kept())
         return [t for t in hits if not self.locked(t)]
 
     def locked(self, t: media.Title, uid: int | None = None) -> str:
@@ -918,7 +934,7 @@ class Hub:
         return out
 
     async def title_of(self, service: str, arr_id: int) -> str:
-        report = self.media_state["report"]
+        report = self.report.value or self.media_state["report"]
         return next((t.name for t in (report.titles if report else []) if (t.service, t.arr_id) == (service, arr_id)), "")
 
     async def cleanup_apply(self, rule_id: int) -> str:
@@ -944,6 +960,7 @@ class Hub:
             except ArrError as e:
                 failed.append(f"{t.name}: {e}")
         self.media_state["report"] = None
+        self.report.forget()
         return failed
 
     async def run_cleanup(self, chat_id: int | None = None) -> int:
@@ -1044,9 +1061,23 @@ class Hub:
     async def media_report(self, fresh: bool = False) -> media.Report:
         r = self.media_state["report"]
         if fresh or r is None or (datetime.now(timezone.utc) - r.made) > timedelta(minutes=10):
-            accounts = [a for a in self.servers.accounts() if self.users.is_allowed(a.user_id)]
-            r = self.media_state["report"] = await media.collect(self.radarr, self.sonarr, self.servers, accounts)
+            r = self.media_state["report"] = await self.collect_report()
         return r
+
+    async def collect_report(self, german_check: bool = True) -> media.Report:
+        accounts = [a for a in self.servers.accounts() if self.users.is_allowed(a.user_id)]
+        return await media.collect(self.radarr, self.sonarr, self.servers, accounts, german_check)
+
+    async def look_for_doubles(self) -> tidy.Scan:
+        began = utcnow()
+        found = await tidy.scan(self.servers, self.radarr, self.sonarr, self.tools.chaptarr, self.twice.step)
+        log.info("Doppeltes gesucht: %.0f Sekunden", (utcnow() - began).total_seconds())
+        self.keep_doubles(found)
+        return found
+
+    def keep_doubles(self, found: tidy.Scan) -> None:
+        """Known right after a restart."""
+        self.db.set("dupes:scan", {"at": utcnow().isoformat(), "scan": tidy.to_json(found)})
 
     async def hear_title(self, chat_id: int, kind: str, arr_id: int) -> None:
         """🎧 Listen to the files of one title that don't look German (background task)."""

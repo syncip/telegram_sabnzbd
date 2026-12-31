@@ -1,0 +1,6 @@
+{% extends 'basis.html' %}{% block main %}
+<div class="head"><div><h1>Zustand</h1><p>Was nicht stimmt, was sich von selbst repariert und was du tun kannst</p></div></div>
+{% include 'zustand_tabs.html' %}
+<div id="zustand" class="stack" style="gap:24px" hx-get="/zustand/teil" hx-trigger="neu from:body" hx-target="this">{% include 'zustand_teil.html' %}</div>
+{% if has_ai %}{% with sag_titel='Einfach sagen, was zu tun ist', sag_id='sag', sag_beispiel='z. B. Lege in Plex eine Sammlung mit allen Alien-Filmen an', sag_knopf='Los' %}{% include 'sagen.html' %}{% endwith %}{% endif %}
+{% endblock %}

@@ -40,6 +40,9 @@ class Chaptarr(_ArrBase):
     async def files(self, book_id: int, media: str = MEDIA) -> list[dict]:
         return await self._req("GET", "/bookfile", params={"bookId": book_id, "mediaType": media}) or []
 
+    async def delete_file(self, file_id: int) -> None:
+        await self._req("DELETE", f"/bookfile/{file_id}")
+
     async def defaults(self, media: str = MEDIA) -> tuple[str, int, int]:
         """Root folder, quality and metadata profile for new books of this media type."""
         folders = await self._req("GET", "/rootfolder") or []

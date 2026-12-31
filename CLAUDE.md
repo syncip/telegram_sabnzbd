@@ -46,7 +46,11 @@ JSON stores plus `data/profiles.db` (as before) and `data/zentrale.db` (`core/db
 | Indexers, limits, reserve, direct search; counting proxy | `web/indexer.py`, `core/indexers.py`; `web/zaehler.py` |
 | Comparison with Plex/Jellyfin, swapping files | `web/abgleich.py`, `core/compare.py`, `core/servers.py` |
 | After an import: to be seen in Plex/Jellyfin? else read that one folder; learned folder pairs | `core/arrival.py`, `Hub.on_imported`, `Hub.read_folder` |
-| Duplicates: finding, wish for all, choosing, deleting | `core/dupes.py`, `web/doppelt.py`, `core/tidy.py` |
+| Duplicates: finding, wish for all (`misses` = musts, `goal` = what "best" means, `rank`, `reason`), choosing, deleting, books | `core/dupes.py`, `web/doppelt.py`, `core/tidy.py` (`scan`) |
+| Slow work in the background, the old result is shown meanwhile (`Hub.report`, `Hub.twice`, `Hub.condition`) | `core/later.py` |
+| Condition: what is wrong, advice, links, repair (`Point`, `look`, `repair`); reports and approval rules | `core/condition.py`, `web/zustand.py` |
+| Links to Radarr, Sonarr, Plex, TMDB … (`base`: Docker name → this machine, `LINKS` wins) | `web/links.py` |
+| Own preferences (taste, digest, quiet, watches) | `web/vorlieben.py` |
 | Tidying up: lists, protection (`lock`), duplicates, rule sentences | `web/aufraeumen.py`, `core/tidy.py`, `core/cleanup.py`, `Hub.locked`, `Hub.cleanup_apply` |
 | Messages and their buttons on the page | `web/front.py` |
 

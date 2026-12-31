@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse, Response
 from starlette.exceptions import HTTPException
 
+from ..ai.llm import ToolCall
 from ..ai.tools import resume_search
 from ..core import autopilot, debuglog, downloads, extras, german, langpick
 from ..core.books import has_file
@@ -21,7 +22,8 @@ from ..core.wishcheck import wanted_book
 from ..sources.arr import ArrError
 from ..sources.sabnzbd import SabError
 from ..sources.tmdb import TmdbError
-from . import abgleich
+from . import abgleich, front, links
+from .admin import answer
 from .server import Ctx, admin, ctx, remote_poster
 
 log = logging.getLogger(__name__)
@@ -69,8 +71,11 @@ async def overview_data(c: Ctx) -> dict:
     snap = await c.view.downloads()
     count = {s: sum(w.state == s for w in wishes) for s in STATES}
     boxes = c.hub.db.messages(c.uid, 5, open_only=True)
+    state = c.hub.condition
+    if c.admin and state.stale:
+        state.start()  # in the background: shown with the next look
     arrived = c.view.arrived_today(None if c.admin else c.uid)
-    return {"count": count, "arrived": arrived, "boxes": boxes, "problems": [w for w in wishes if w.state == PROBLEM][:4],
+    return {"condition": [p for p in state.value.points if p.level == "bad"] if c.admin and state.value else [], "count": count, "arrived": arrived, "boxes": boxes, "problems": [w for w in wishes if w.state == PROBLEM][:4],
             "plan": [w for w in wishes if w.state == SEARCHING][:8], "searching": count[SEARCHING],
             "active": [i for i in snap.items if i.state in (downloads.DOWNLOADING, downloads.IMPORTING)
                        and (c.admin or c.uid in i.owners)][:3],
@@ -362,8 +367,58 @@ async def title(kind: str, arr_id: int, c: Ctx = Depends(ctx), staffel: int = 0)
             "german_name": next(iter(names_.values()), "") if names_ else "", "states": STATES, "day": movie_day(item) if kind == "movie" else None,
             "paused": key in c.hub.store.state.paused, "long": c.view.long,
             "may_delete": c.admin or c.may("delete") or (c.may("delete_own") and c.uid in owners),
-            "may_pause": c.admin or (c.may("pause") and c.uid in owners), "extra": abgleich.for_title(c, kind, item)}
+            "may_pause": c.admin or (c.may("pause") and c.uid in owners), "extra": abgleich.for_title(c, kind, item),
+            "links": links.of_title(c, kind, item), "may_repair": c.tools.may(c.uid, "german_fix"), "ext": item.get("tmdbId" if kind == "movie" else "tvdbId"),
+            "watched": any(w["kind"] == kind and w["ext_id"] == item.get("tmdbId" if kind == "movie" else "tvdbId") for w in c.hub.profile_db.watches(c.uid))}
     return c.page("titel.html", "bibliothek", str(item.get("title") or "Titel"), **data)
+
+
+@router.get("/titel/{kind}/{arr_id}/in/{server}")
+async def on_server(kind: str, arr_id: int, server: str, c: Ctx = Depends(ctx)) -> Response:
+    """To this title in Plex or Jellyfin; looked up only when somebody wants to go there."""
+    if kind not in ("movie", "series") or server not in ("plex", "jellyfin"):
+        raise HTTPException(404, "Diese Seite gibt es nicht.")
+    url = await links.on_server(c, kind, await c.tools._svc(kind).get(arr_id), server)
+    if not url:
+        raise HTTPException(404, f"{server.title()} zeigt diesen Titel noch nicht.")
+    return RedirectResponse(url, 302)
+
+
+@router.post("/titel/{kind}/{arr_id}/ton")
+async def german_sound(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
+    """Is the audio German, and swap or delete what is not. Every change is asked first."""
+    f = await c.form()
+    item = await c.tools._svc(kind).get(arr_id)
+    ext, season = item.get("tmdbId" if kind == "movie" else "tvdbId"), str(f.get("staffel") or "")
+    what = str(f.get("was") or "")
+    if what == "folgen" and kind == "series":
+        call = ToolCall("w", "clean_episodes", {"tvdb_id": ext, "which": "not_german", **({"season": int(season)} if season.isdigit() else {})})
+    elif what == "bescheid":
+        call = ToolCall("w", "notify_german", {"kind": kind, "id": ext, "stop": f.get("aus") == "1"})
+    elif what == "info":
+        call = ToolCall("w", "german_info", {"kind": kind, "id": ext})
+    else:
+        call = ToolCall("w", "german_fix", {"tmdb_id": ext} if kind == "movie" else {"tvdb_id": ext, **({"season": int(season)} if season.isdigit() else {})})
+    c.tools.take_outbox(c.uid)
+    r = await c.tools.run(call, c.uid)
+    if r.is_error:
+        raise ArrError(r.content)
+    return await answer(c, r.final or "")
+
+
+@router.post("/buch/{book_id}/datei")
+async def book_file(book_id: int, c: Ctx = Depends(ctx)) -> Response:
+    """A book as a file, in the format chosen for this user."""
+    book = next((b for b in await c.view.books() if b.get("id") == book_id and book_there(b)), None)
+    if book is None:
+        raise ArrError("Dieses Buch ist noch nicht da.")
+    c.tools.take_outbox(c.uid)
+    text = await c.tools._book_pick(c.uid, book)
+    await front.WebFront(c.hub, c.hub.accounts).outbox(c.uid, c.tools.take_outbox(c.uid))
+    last = next(iter(c.hub.db.messages(c.uid, 1)), None)
+    if not last or not last["files"]:
+        raise ArrError(text or "Die Datei ist nicht lesbar. Näheres steht unter „Zustand“.")
+    return c.go(f"/meldungen/{last['id']}/datei/0")
 
 
 def episode(e: dict) -> dict:
@@ -389,6 +444,8 @@ async def versions(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
     where = ""
     if kind == "series":
         if ep.isdigit():
+            if int(ep) not in {e["id"] for e in await svc.episodes(arr_id)}:
+                raise HTTPException(404, "Diese Folge gehört nicht zu dieser Serie.")
             params, where = {"episodeId": int(ep)}, f"f{ep}"
         else:
             params, where = {"seriesId": arr_id, "seasonNumber": int(season or 1)}, f"s{int(season or 1)}"

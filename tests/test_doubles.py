@@ -10,7 +10,7 @@ from arrbot.core import dupes, tidy
 from .webworld import Web
 
 JELLY = {"jellyfin_url": "http://jelly", "jellyfin_api_key": "jf-key"}
-WISH = {"aufloesung": "", "ton": "de", "zuerst": "ton", "sonst": "gut", "bleibt": "eine", "gleich": "97"}
+WISH = {"ton": "de", "von": "0", "bis": "0", "gross": "0", "ziel": "quality", "mehr": "0", "bleibt": "eine", "gleich": "97", "name": "0"}
 URL = "/aufraeumen/doppelt/"
 
 
@@ -51,6 +51,42 @@ def test_the_wish_decides():
     assert plan(all_, **hd, multi=True) == [([3], [2, 1, 4])]  # "1080p, Deutsch + Multi"
     assert plan(all_, **hd, small=True)[0][0] == [3]
     assert plan(all_, per_resolution=True)[0] == ([1, 2, 4], [3])
+
+
+def test_must_and_compromise():
+    mix = {"goal": "mix", "must_languages": ["de"], "min_res": 1080}
+    remux, small, x265, tiny = (med(i, "1080", ["ger", "eng"], 117, gb, rate) | {"videoCodec": c} for i, gb, rate, c in
+                                ((1, 28.6, 34800, "h264"), (2, 6, 7000, "h264"), (3, 3, 3500, "hevc"), (4, 1.5, 1800, "h264")))
+    assert plan(film(1, remux, small, x265, tiny), **mix) == [([3], [2, 1, 4])]  # HEVC needs less for the same picture; tiny is not good enough
+    assert plan(film(1, remux, small, x265, tiny), **mix, enough="high")[0][0] == [1]
+    assert plan(film(1, remux, small, x265, tiny), **mix, enough="low")[0][0] == [3]
+    assert plan(film(1, remux, tiny), **mix, )[0][0] == [1]
+    assert plan(film(1, remux, small, x265, tiny), **{**mix, "goal": "small"})[0][0] == [4]
+    assert plan(film(1, remux, small, x265, tiny), max_gb_hour=4)[0][0] == [2]  # the best picture that is not too big
+    # what must be beats everything else
+    uhd, low = med(5, "4k", ["eng"], 117, 20, 30000), med(6, "720", ["ger"], 117, 3, 5000)
+    assert plan(film(1, uhd, small, low), **mix)[0][0] == [2]
+    g = dupes.collect([film(1, remux, small, low)], {**dupes.DEFAULT_PREFS, **mix})[0]
+    assert g.why == {"1:1": "22,6 GB größer, das Bild der anderen reicht", "1:6": "Unter 1080p"} and not g.lacks
+    g = dupes.collect([film(1, uhd, low)], {**dupes.DEFAULT_PREFS, **mix})[0]
+    assert g.versions[0].media_id == 6 and g.lacks == ["Unter 1080p"]
+
+
+def test_a_video_nobody_can_play_never_wins():
+    """"28 Days Later": 28.6 GB against 1.5 GB in H.266, which Plex lists as NONE and only recognised by its name."""
+    mix = {"goal": "mix", "must_languages": ["de"], "min_res": 1080, "enough": "low"}
+    big, h266 = med(1, "1080", ["ger"], 117, 28.6, 34800) | {"videoCodec": "h264"}, med(2, "1080", ["ger"], 117, 1.5, 1800) | {"videoCodec": "NONE"}
+    assert plan(film(1, big), film(2, h266, ids=()), **mix) == [([1, 2], [])]
+    assert plan(film(1, big), film(2, h266, ids=()), **mix, trust_names=True) == [([1], [2])]
+    hevc = h266 | {"videoCodec": "hevc"}
+    assert plan(film(1, big), film(2, hevc, ids=()), **mix, trust_names=True) == [([2], [1])]
+    assert plan(film(1, big), film(2, hevc | {"duration": 114 * 60000}, ids=()), **mix, trust_names=True) == [([2, 1], [])]  # not just as long
+
+
+def test_wish_at_the_start():
+    assert dupes.wish(None)["goal"] == "mix" and dupes.wish('{"similarity": 95}')["min_res"] == 1080
+    assert dupes.wish('{"small": true}')["goal"] == "quality"  # somebody had chosen before
+    assert dupes.res_number("1080p oder besser") == 1080 and dupes.res_number("egal") == 0
 
 
 def test_german_is_never_lost():
@@ -119,19 +155,26 @@ def test_page_wish_choice_delete(go):
         html = (await w.admin.get("/aufraeumen?liste=doppelt")).text
         k4, k1, k7, wa, wb = (key(html, x) for x in ("sand.4k", "sand.1080", "sand.720", "w.a.mkv", "w.b.mkv"))
         assert "Doppelt (2)" in html and "von Radarr verwaltet" in html and ">3</strong> Dateien zum" in html
-        assert files((await w.admin.post(URL + "pruefen")).text) == {k1, k7, wb}
-        # for all: 1080p, German, several languages preferred
-        r = await w.admin.post(URL + "regel", {**WISH, "aufloesung": "1080", "ton": "de+"})
+        # nobody has chosen anything: German, 1080p or better, of those the small one
+        assert files((await w.admin.post(URL + "pruefen")).text) == {k4, k7, wb} and "Gut genug ist das Bild" in html
+        r = await w.admin.post(URL + "regel", WISH)
         assert r.headers["hx-trigger"] == "neu"
+        html = (await w.admin.get("/aufraeumen?liste=doppelt")).text
+        assert files((await w.admin.post(URL + "pruefen")).text) == {k1, k7, wb} and "Gut genug ist das Bild" not in html
+        # at most 1080p
+        await w.admin.post(URL + "regel", {**WISH, "bis": "1080"})
         assert files((await w.admin.post(URL + "pruefen")).text) == {k4, k7, wb}
-        assert "1080p vor 4K" in dupes.prefs_text(w.hub.tools._dupe_prefs())  # the bot uses the same wish
+        assert "Ton auf Deutsch, höchstens 1080p" in dupes.prefs_text(w.hub.tools._dupe_prefs())  # the bot uses the same wish
+        assert "liegt über" in (await w.admin.post(URL + "regel", {**WISH, "von": "2160", "bis": "1080"})).text
+        assert "passt nicht" in (await w.admin.post(URL + "regel", {**WISH, "ziel": "quatsch"})).text
+        await w.admin.post(URL + "regel", WISH)
         # own choice
         gid = re.search(r'name="gruppe" value="([^"]+)"', html.split("Sand im Getriebe")[0].rsplit("<form", 1)[1])[1]
         r = await w.admin.post(URL + "wahl", {"gruppe": gid, f"v:{k4}": "weg", f"v:{k1}": "weg", f"v:{k7}": "weg"})
         assert "Eine Version muss bleiben" in r.text and 'hx-swap-oob="true"' in r.text
         r = await w.admin.post(URL + "wahl", {"gruppe": gid, f"v:{k4}": "bleibt", f"v:{k1}": "weg", f"v:{k7}": "weg"})
         assert "selbst ausgewählt" in r.text and "Radarr kennt die Datei, die bleibt, nicht" in r.text
-        await w.admin.post(URL + "regel", WISH | {"aufloesung": "720"})
+        await w.admin.post(URL + "regel", WISH | {"bis": "720"})
         r = await w.admin.post(URL + "pruefen")
         assert files(r.text) == {k1, k7, wa} and "Radarr kennt bei 1 Titel" in r.text  # stays although the wish changed
         assert files((await w.admin.post(URL + "pruefen", {"suche": "sand"})).text) == {k1, k7}
@@ -174,7 +217,7 @@ def test_choice_goes_with_new_versions_and_back(go):
 
 
 def test_many_in_the_background(go, monkeypatch):
-    monkeypatch.setattr("arrbot.web.doppelt.AT_ONCE", 1)
+    monkeypatch.setattr("arrbot.web.doppelt.PATIENCE", 0.3)
 
     async def t(w):
         three(w)
@@ -231,3 +274,91 @@ def test_jellyfin_page(go):
         assert not w.world.deleted
 
     go(t, plex=False, **JELLY)
+
+
+
+def shelf(w):
+    """One book with two EPUBs and a PDF, one with two volumes, one with two entries."""
+    f = lambda i, name, mb=2: {"id": i, "path": f"/books/{name}", "size": mb * 2**20}  # noqa: E731
+    w.world.book(601, "Doppelband", "Ina Muster", have=True)
+    w.world.book(602, "Reihe", "Ina Muster", have=True)
+    w.world.book(603, "Insel", "Ina Muster", have=True)
+    w.world.book(604, "Insel", "Ina Muster", have=True)
+    w.world.book_files = {601: [f(1, "D/Doppelband.epub", 3), f(2, "D/Doppelband (1).epub"), f(3, "D/Doppelband.pdf", 9)],
+                          602: [f(4, "R/Reihe 1.epub"), f(5, "R/Reihe 2.epub")], 603: [f(6, "I/Insel.epub")], 604: [f(7, "J/Insel.epub")]}
+
+
+def test_books(go):
+    async def t(w):
+        if w.hub.tools.chaptarr is None:
+            pytest.skip("Chaptarr fehlt in dieser Testwelt")
+        shelf(w)
+        html = (await w.admin.get("/aufraeumen?liste=doppelt&art=book")).text
+        assert "Doppelband – Ina Muster" in html and "vielleicht ein anderer Band" in html and "vielleicht eine andere Ausgabe" in html
+        assert files((await w.admin.post(URL + "pruefen", {"art": "book"})).text) == {"buch601:2"}  # only what is surely the same
+        await w.admin.post(URL + "regel", {"buecher": "eine"})
+        assert files((await w.admin.post(URL + "pruefen", {"art": "book"})).text) == {"buch601:2", "buch601:3"}
+        r = await w.admin.post(URL + "loeschen", {"dateien": "buch601:2 buch604:7"})
+        assert "2 doppelte Dateien gelöscht" in r.text
+        assert w.world.deleted == [("chaptarr", "2"), ("chaptarr", "7")]
+        assert not w.world.books[604]["monitored"] and w.world.books[601]["monitored"]  # an empty entry would be loaded again
+        await w.admin.post(URL + "loeschen", {"dateien": "buch601:1 buch601:3"})
+        assert len(w.world.deleted) == 2  # never all of them
+
+    go(t)
+
+
+def test_slow_servers_do_not_block_the_page(go, monkeypatch):
+    async def t(w):
+        three(w)
+        gate, real = asyncio.Event(), w.hub.servers.plex.section_items
+
+        async def slow(*a, **kw):
+            await gate.wait()
+            return await real(*a, **kw)
+
+        monkeypatch.setattr(w.hub.servers.plex, "section_items", slow)
+        w.hub.twice.wait = w.hub.report.wait = 0.05
+        r = await w.admin.get("/aufraeumen?liste=doppelt")
+        assert "Beim ersten Mal" in r.text and "data-sucht" in r.text and "Nichts ist doppelt" not in r.text
+        assert "wird noch gesucht" in (await w.admin.post(URL + "pruefen")).text
+        assert "data-sucht" in (await w.admin.get(URL + "sucht", hx=True)).text
+        gate.set()
+        await asyncio.gather(*w.hub.background)
+        assert (await w.admin.get(URL + "sucht", hx=True)).headers["hx-trigger"] == "neu"
+        assert "Doppelt (2)" in (await w.admin.get("/aufraeumen?liste=doppelt")).text
+        # looking again: the old list stays until the new one is there
+        gate.clear()
+        assert "Suche läuft" in (await w.admin.post(URL + "suchen")).text
+        r = await w.admin.get("/aufraeumen?liste=doppelt")
+        assert "letzte Liste" in r.text and "sand.4k" in r.text
+        gate.set()
+        await asyncio.gather(*w.hub.background)
+        # known again after a restart
+        from arrbot.core import tidy as t_
+        kept = t_.from_json(w.hub.db.get("dupes:scan")["scan"])
+        assert len(t_.doubles(kept, dupes.DEFAULT_PREFS)) == 2
+        # the server is down: said so, and the old list stays
+        w.world.down.add("plex")
+        w.hub.twice.wait = 5
+        assert "nicht erreichbar" in (await w.admin.post(URL + "suchen")).text
+        r = await w.admin.get("/aufraeumen?liste=doppelt")
+        assert "nicht erreichbar" in r.text and "sand.4k" in r.text
+        n = len(w.world.deleted)
+        r = await w.admin.post(URL + "loeschen", {"dateien": "16:160 16:162"})
+        assert "0 doppelte" in r.text and len(w.world.deleted) == n and w.hub.twice.value is not None  # cannot be checked: nothing goes
+
+    go(t)
+
+
+def test_few_requests(go):
+    """Audio tracks only of what is there twice, many titles in one request, Jellyfin not at all when there is Plex."""
+    async def t(w):
+        three(w)
+        w.world.calls.clear()
+        await w.admin.get("/aufraeumen?liste=doppelt")
+        asked = [p for h, _, p in w.world.calls if h == "plex" and "/metadata/" in p]
+        assert len(asked) == 1 and "," in asked[0]
+        assert not [1 for h, _, p in w.world.calls if h == "jelly" and p == "/Items"]
+
+    go(t, **JELLY)
