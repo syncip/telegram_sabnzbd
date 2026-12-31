@@ -240,9 +240,9 @@ def create_app(site: Site) -> FastAPI:
 
     app.state.render = render
 
-    from . import account, admin as admin_pages, indexer, neu, pages, zaehler
+    from . import abgleich, account, admin as admin_pages, indexer, neu, pages, zaehler
 
-    for part in (account, pages, neu, admin_pages, indexer, zaehler):
+    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich):
         app.include_router(part.router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

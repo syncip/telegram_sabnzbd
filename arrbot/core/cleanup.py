@@ -114,7 +114,7 @@ def matches(rule: Rule, report: Report, kept: set[tuple[str, int]], now: datetim
     now = now or datetime.now(timezone.utc)
     if rule.what == "watched":
         items = [t for t in report.section("watched")
-                 if t.last_viewed is None or t.last_viewed < now - timedelta(days=rule.days)]
+                 if (seen := t.last_viewed or t.added) is None or seen < now - timedelta(days=rule.days)]
     else:
         items = report.section("unwatched", rule.days)
     return [t for t in items if (rule.kind == "all" or t.kind == rule.kind) and (t.service, t.arr_id) not in kept]

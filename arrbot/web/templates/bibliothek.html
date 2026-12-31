@@ -1,5 +1,5 @@
 {% extends 'basis.html' %}{% block main %}
-<div class="head"><div><h1>Bibliothek</h1><p>Was da ist und was noch fehlt</p></div><a class="btn main" href="/neu">Neuer Wunsch</a></div>
+<div class="head"><div><h1>Bibliothek</h1><p>Was da ist und was noch fehlt</p></div><div class="row">{% if ctx.admin %}<a class="btn" href="/abgleich">Abgleich{% if findings %} ({{ findings }}){% endif %}</a>{% endif %}<a class="btn main" href="/neu">Neuer Wunsch</a></div></div>
 {% for e in errors %}<div class="card bad"><p>{{ e }}</p></div>{% endfor %}
 <div class="row between">
 <div class="seg">{% for k, l in (('','Alle'),('film','Filme'),('serie','Serien'),('buch','Bücher')) if k != 'buch' or has_books %}<a href="/bibliothek?art={{ k }}&stand={{ stand }}" {% if art == k %}class="on" aria-current="true"{% endif %}>{{ l }}</a>{% endfor %}</div>

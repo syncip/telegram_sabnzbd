@@ -1,0 +1,4 @@
+<div class="card"><h2>Jellyfin</h2>
+{% if error %}<p class="card bad">{{ error }}</p>{% endif %}
+{% if jelly %}<p><span class="b ok">verbunden</span> {{ jelly.username }}</p><p class="sub">Damit weiß die Medienzentrale, was du gesehen hast.</p><div><button type="button" hx-post="/ich/jellyfin/trennen" hx-target="#jellyfin">Trennen</button></div>
+{% else %}<p>Melde dich einmal mit deinem Jellyfin-Konto an. Das Kennwort wird nur weitergereicht und nicht gespeichert.</p><form class="stack" hx-post="/ich/jellyfin" hx-target="#jellyfin" hx-disabled-elt="find button"><label class="f">Name in Jellyfin<input name="jname" required maxlength="80" autocomplete="off"></label><label class="f">Kennwort in Jellyfin<input type="password" name="jpass" autocomplete="off"></label><div><button class="main">Jellyfin verbinden</button></div></form>{% endif %}</div>

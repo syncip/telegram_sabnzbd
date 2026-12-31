@@ -207,9 +207,9 @@ class MediaTools:
     async def _media_report(self) -> Any:
         from ..core import media
 
-        accounts = [a for a in (self.plex_store.all() if self.plex_store else [])
+        accounts = [a for a in (self.servers.accounts() if self.servers else self.plex_store.all() if self.plex_store else [])
                     if self.users is None or self.users.is_allowed(a.user_id)]
-        return await media.collect(self.radarr, self.sonarr, self.plex if accounts else None, accounts,
+        return await media.collect(self.radarr, self.sonarr, (self.servers or self.plex) if accounts else None, accounts,
                                    german_check=False)
 
     def _recent_requests(self) -> dict[tuple[str, int], int]:

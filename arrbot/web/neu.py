@@ -246,7 +246,8 @@ async def card(c: Ctx, h: Hit, a: Ask, others: list[Hit]) -> Response:
         sounds = {profilepick.ANY: "wie im Standardprofil", **sounds}
     pick = Pick(h, res=res, sound=sound, scope="some" if chosen else "all", seasons=chosen)
     return c.html("neu_karte.html", h=h, seasons=seasons, pick=pick, sounds=sounds, resolutions=RESOLUTIONS, cap=cap, others=others, quota=quota(c, c.uid),
-                  too_high=bool(a.res and cap and a.res > cap), kinds=KINDS, s=await summary(c, pick, seasons))
+                  too_high=bool(a.res and cap and a.res > cap), kinds=KINDS, s=await summary(c, pick, seasons),
+                  only=None if h.lib_id else c.hub.compare.row(f"{h.kind}:{h.ext_id}"), servers=" und ".join(c.hub.servers.names))
 
 
 @dataclass

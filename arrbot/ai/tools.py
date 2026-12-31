@@ -76,6 +76,7 @@ class ToolRunner(MediaTools, AdminTools, DiscoverTools, GermanTools, BookTools):
         self.profiles: profiles.ProfileStore | None = None  # set by the bot
         self.plex: plex.Plex | None = None  # set by the bot
         self.plex_store: plex.PlexStore | None = None
+        self.servers: Any = None  # core/servers.py: Plex and Jellyfin together
         self.cleanup: Any = None  # cleanup.RuleStore, set by the bot
         self.sites: sitewatch.SiteStore | None = None  # set by the bot
         self.wishes: wishlist.WishStore | None = None  # set by the bot

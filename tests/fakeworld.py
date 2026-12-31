@@ -42,6 +42,11 @@ def release(title, res=1080, langs=("German",), size=8.0, why=(), indexer="Schat
             "languages": [{"id": LANG.get(x, 0), "name": x} for x in langs]}
 
 
+def bare(meta):
+    """Plex lists titles without their audio tracks."""
+    return {**meta, "Media": [{**m, "Part": [{k: v for k, v in p.items() if k != "Stream"} for p in m["Part"]]} for m in meta["Media"]]}
+
+
 @functools.cache
 def picture(n: int, w=220, h=330) -> bytes:
     """An invented poster: evening sky, sun, two ranges of hills."""
@@ -80,7 +85,11 @@ class FakeWorld:
         self.history = {"radarr": [], "sonarr": []}
         self.queue = {"radarr": [], "sonarr": [], "chaptarr": []}
         self.releases: dict[tuple[str, int], list[dict]] = {}
+        self.unmapped = {"radarr": [{"name": "Alte Fähre", "path": "/movies/Alte Fähre"}], "sonarr": []}
+        self.stuck = ""  # why finished downloads are not imported
         self.auto: set = set()  # tmdb/tvdb ids a search finds a release for
+        self.ep_langs: dict[int, list[str]] = {}  # episodes that differ from their show on the server
+        self.scan_works = True
         self.sections_refreshed = 0
         # indexers: what they say about their limits (None: they say nothing)
         self.ix = {"ix1": {"key": "eins", "hits": 40, "max": 200, "grabs": 5, "gmax": 50, "say": True, "error": None},
@@ -125,7 +134,7 @@ class FakeWorld:
         return m
 
     def _movie_file(self, m, res, langs, named, size):
-        m["movieFile"] = {"id": m["id"] + 50000, "movieId": m["id"], "size": size, "dateAdded": iso(),
+        m["movieFile"] = {"id": self._id() + 50000, "movieId": m["id"], "size": size, "dateAdded": iso(),
                           "relativePath": f"{m['title']}.mkv", "quality": {"quality": {"name": f"WEBDL-{res}p", "resolution": res}},
                           "languages": [{"id": LANG[x], "name": x} for x in named],
                           "mediaInfo": {"audioLanguages": "/".join(CODES[x] for x in langs), "resolution": f"x{res}"}}
@@ -163,7 +172,7 @@ class FakeWorld:
                     self._episode_file(e, langs, size)
 
     def _episode_file(self, e, langs, size, res=1080):
-        fid = e["id"] + 100000
+        fid = self._id() + 100000
         e.update(hasFile=True, episodeFileId=fid)
         e["episodeFile"] = {"id": fid, "seriesId": e["seriesId"], "seasonNumber": e["seasonNumber"], "size": int(size * GB),
                             "relativePath": f"S{e['seasonNumber']:02d}E{e['episodeNumber']:02d}.German.mkv", "dateAdded": iso(),
@@ -269,6 +278,11 @@ class FakeWorld:
             slot.update(percentage=str(pct), mbleft=str(float(slot["mb"]) * (100 - pct) / 100), status="Downloading")
             if pct < 100:
                 continue
+            if self.stuck:
+                for q in [q for a in ("radarr", "sonarr") for q in self.queue[a] if q["downloadId"] == slot["nzo_id"]]:
+                    q.update(status="completed", trackedDownloadState="importPending", trackedDownloadStatus="warning",
+                             statusMessages=[{"title": q["title"], "messages": [self.stuck]}])
+                continue
             self.slots.remove(slot)
             self.sab_history.append({"nzo_id": slot["nzo_id"], "status": "Completed"})
             for app in ("radarr", "sonarr"):
@@ -283,6 +297,7 @@ class FakeWorld:
                         e = q["episode"]
                         self._episode_file(e, ("German", "English"), 2.0)
                         s = self.shows[q["seriesId"]]
+                        self.ep_langs[e["id"]] = ["German", "English"]
                         self.on_server["series"].setdefault(s["tvdbId"], {"seen": {}, "part": {}, "added": unix(), "langs": ["German"], "res": 1080})
                     self._event(app, "downloadFolderImported", q, q.get("episode"))
 
@@ -344,13 +359,17 @@ class FakeWorld:
         if p == "/language":
             return [{"id": i, "name": n} for n, i in LANG.items()] + [{"id": -1, "name": "Any"}, {"id": -2, "name": "Original"}]
         if p == "/rootfolder":
-            return [{"id": 1, "path": "/movies" if radarr else "/tv", "accessible": True, "freeSpace": 1800 * GB}]
+            return [{"id": 1, "path": "/movies" if radarr else "/tv", "accessible": True, "freeSpace": 1800 * GB,
+                     "unmappedFolders": self.unmapped[app]}]
         if p == "/diskspace":
             return [{"path": "/", "freeSpace": 1800 * GB, "totalSpace": 12000 * GB}]
         if p == "/indexer":
             return self.arr_indexers
-        if p in ("/health", "/manualimport"):
+        if p == "/health":
             return []
+        if p == "/manualimport":
+            return [{"path": f"/downloads/{x['title']}.mkv", "size": 5 * GB, "quality": {}, "languages": [], "rejections": [],
+                     "episodes": [x["episode"]] if "episode" in x else []} for x in self.queue[app] if x["downloadId"] == q["downloadId"]]
         if p == "/downloadclient":
             return [{"enable": True, "implementation": "Sabnzbd", "fields": [
                 {"name": "movieCategory" if radarr else "tvCategory", "value": "movies" if radarr else "tv"}]}]
@@ -390,6 +409,9 @@ class FakeWorld:
     def _command(self, app, body):
         self.commands.append((app, body))
         n, got = body["name"], 0
+        if n == "ManualImport":
+            self.stuck = ""
+            self.step()
         if n == "MoviesSearch":
             for i in body["movieIds"]:
                 m = self.movies[i]
@@ -436,6 +458,8 @@ class FakeWorld:
             m.update({k: body[k] for k in ("qualityProfileId", "rootFolderPath", "monitored")}, id=self._id(), hasFile=False, isAvailable=True,
                      added=iso(), sizeOnDisk=0)
             self.movies[m["id"]] = m
+            if m["tmdbId"] in self.on_server["movie"] and body.get("path"):  # taken over with its file
+                self._movie_file(m, 1080, ("German",), ("German",), 4 * GB)
             return m
         if (x := re.fullmatch(r"/movie/(\d+)", p)) and int(x[1]) in self.movies:
             i = int(x[1])
@@ -562,7 +586,7 @@ class FakeWorld:
     # ---- Plex ---------------------------------------------------------------------------------------------------
     def _media(self, key, x, n=0):
         return {"id": key * 10 + n, "videoResolution": {2160: "4k"}.get(x["res"], str(x["res"])), "height": x["res"], "bitrate": 8000 - 3000 * n,
-                "Part": [{"id": key * 10 + n, "file": f"/data/{key}-{n}.mkv", "size": (8 - 3 * n) * GB, "Stream": [
+                "Part": [{"id": key * 10 + n, "file": f"/data/{x.get('folder', key)}/{key}-{n}.mkv", "size": (8 - 3 * n) * GB + hash(str(x["langs"])) % 1000, "Stream": [
                     {"streamType": 2, "languageCode": CODES[y], "language": y} for y in x["langs"]]}]}
 
     def _plex_movie(self, tmdb, x, tok):
@@ -582,7 +606,7 @@ class FakeWorld:
         n = len(eps) if tok in x["seen"] else x["part"].get(tok, 0)
         return [{"type": "episode", "ratingKey": str(e["id"]), "grandparentRatingKey": str(tvdb), "grandparentTitle": s["title"],
                  "parentIndex": e["seasonNumber"], "index": e["episodeNumber"], "title": e["title"], "addedAt": x["added"],
-                 "Media": [self._media(e["id"], x)], **({"viewCount": 1, "lastViewedAt": unix(-x["seen"].get(tok, 3))} if i < n else {})}
+                 "Media": [self._media(e["id"], {**x, "langs": self.ep_langs.get(e["id"], x["langs"])})], **({"viewCount": 1, "lastViewedAt": unix(-x["seen"].get(tok, 3))} if i < n else {})}
                 for i, e in enumerate(eps)]
 
     def _plex(self, host, method, path, q, body, req):
@@ -599,12 +623,16 @@ class FakeWorld:
             return box(Directory=[{"key": "1", "type": "movie", "title": "Filme"}, {"key": "2", "type": "show", "title": "Serien"}])
         if path.endswith("/refresh"):
             self.sections_refreshed += 1
+            if self.scan_works:
+                for m in self.movies.values():
+                    if m["hasFile"]:
+                        self.on_server["movie"].setdefault(m["tmdbId"], {"res": 1080, "langs": ["German"], "seen": {}, "added": unix(), "copies": 1, "jelly": True})
             return {}
         if path == "/library/sections/1/all":
-            return box(Metadata=[self._plex_movie(t, x, tok) for t, x in self.on_server["movie"].items()])
+            return box(Metadata=[bare(self._plex_movie(t, x, tok)) for t, x in self.on_server["movie"].items()])
         if path == "/library/sections/2/all":
             if q.get("type") == "4":
-                return box(Metadata=[e for t, x in self.on_server["series"].items() for e in self._plex_eps(t, x, tok)])
+                return box(Metadata=[bare(e) for t, x in self.on_server["series"].items() for e in self._plex_eps(t, x, tok)])
             out = []
             for t, x in self.on_server["series"].items():
                 eps = self._plex_eps(t, x, tok)
@@ -620,7 +648,9 @@ class FakeWorld:
             i = int(m[1])
             if m[2]:
                 return box(Metadata=self._plex_eps(i, self.on_server["series"][i], tok))
-            return box(Metadata=[self._plex_movie(i, self.on_server["movie"][i], tok)])
+            if i in self.on_server["movie"]:
+                return box(Metadata=[self._plex_movie(i, self.on_server["movie"][i], tok)])
+            return box(Metadata=[e for t, x in self.on_server["series"].items() for e in self._plex_eps(t, x, tok) if e["ratingKey"] == str(i)])
         return box()
 
     def _plextv(self, host, method, path, q, body, req):

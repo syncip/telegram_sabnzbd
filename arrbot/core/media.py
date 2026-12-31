@@ -91,6 +91,7 @@ class Report:
     viewers: list[int]  # users with a linked Plex account
     plex_ok: bool
     errors: list[str] = field(default_factory=list)
+    failed: bool = False  # a linked account did not answer: "nobody watched it" is not sure
     made: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def section(self, name: str, days: int = 180) -> list[Title]:
@@ -112,8 +113,10 @@ class Report:
             return sorted((x for x in t if x.files and x.in_plex and everyone and everyone <= set(x.complete_by)
                            and (x.kind == "movie" or x.ended)), key=lambda x: -x.size)
         if name == "unwatched":
+            if self.failed:
+                return []
             cutoff = self.made - timedelta(days=days)
-            return sorted((x for x in t if x.files and x.added and x.added < cutoff and not x.started_by),
+            return sorted((x for x in t if x.files and x.in_plex and x.added and x.added < cutoff and not x.started_by),
                           key=lambda x: -x.size)
         raise ValueError(name)
 
@@ -181,13 +184,14 @@ async def collect(radarr: Any, sonarr: Any, plex_client: Any, accounts: list[Any
         if german_check:
             await _series_languages(sonarr, [t for t in titles if t.kind == "series" and t.files], errors)
 
-    plex_ok = False
+    plex_ok = failed = False
     by_key = {(t.kind, t.ext_id): t for t in titles if t.ext_id}
     for a in accounts:
         try:
             items = await plex_client.library(a)
         except Exception as e:  # noqa: BLE001 - one broken account must not hide the rest
-            errors.append(f"Plex ({a.username}): {e}")
+            errors.append(f"Plex ({a.username}): {e}" if hasattr(a, "server_url") else f"Jellyfin ({a.username}): {e}")
+            failed = True
             continue
         plex_ok = True
         for it in items:
@@ -195,17 +199,18 @@ async def collect(radarr: Any, sonarr: Any, plex_client: Any, accounts: list[Any
             if not t:
                 continue
             t.in_plex = True
-            t.plex_keys[a.user_id] = it.rating_key
-            if it.complete:
+            if not hasattr(a, "ident"):  # Jellyfin has other keys
+                t.plex_keys[a.user_id] = it.rating_key
+            if it.complete and a.user_id not in t.complete_by:
                 t.complete_by.append(a.user_id)
-            if it.watched or it.started:
+            if (it.watched or it.started) and a.user_id not in t.started_by:
                 t.started_by.append(a.user_id)
             if it.last_viewed:
                 seen = datetime.fromtimestamp(it.last_viewed, timezone.utc)
-                t.viewed_by[a.user_id] = seen
+                t.viewed_by[a.user_id] = max(seen, t.viewed_by.get(a.user_id, seen))
                 t.last_viewed = max(filter(None, (t.last_viewed, seen)))
-    viewers = [a.user_id for a in accounts]
-    return Report(titles, viewers, plex_ok, errors)
+    viewers = list(dict.fromkeys(a.user_id for a in accounts))
+    return Report(titles, viewers, plex_ok, errors, failed)
 
 
 # ---- texts ------------------------------------------------------------------------------------

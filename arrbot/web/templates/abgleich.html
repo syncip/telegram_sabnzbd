@@ -1,0 +1,9 @@
+{% extends 'basis.html' %}{% block main %}
+<p class="small"><a href="/bibliothek">Zur Bibliothek</a></p>
+<div class="head"><div><h1>Abgleich</h1><p>Was gewünscht ist, was geladen wurde und was {{ names|join(' und ') or 'der Medienserver' }} wirklich zeigt</p></div>{% if ready %}<button type="button" class="main" hx-post="/abgleich" hx-disabled-elt="this">Jetzt vergleichen</button>{% endif %}</div>
+{% if not ready %}<div class="card"><h2>Noch kein Medienserver</h2><p>Verbinde Plex unter <a href="/ich">Mein Konto</a> oder trag Jellyfin in den <a href="/einstellungen">Einstellungen</a> ein.</p></div>{% endif %}
+<div id="liste" class="stack" style="gap:24px" hx-get="/teil/abgleich?art={{ art }}" hx-trigger="neu from:body, laeuft from:body" hx-target="this">{% include 'abgleich_teil.html' %}</div>
+<form class="card" hx-post="/abgleich-schalter" hx-trigger="change"><h2>Was von allein passieren darf</h2><fieldset><legend class="sr">Reaktionen</legend>{% for k, text in switches.items() %}<label class="c"><input type="checkbox" name="{{ k }}" {% if opt[k] %}checked{% endif %}>{{ text }}</label>{% endfor %}</fieldset>
+<label class="f">Höchstens so viele Suchen am Tag<input name="max" inputmode="numeric" value="{{ opt.max }}" style="max-width:110px"></label>
+<p class="sub small">Jede Suche zählt zum Limit der Indexer. Eine vorhandene Datei wird erst ersetzt, wenn die neue geladen ist. Doppeltes löscht der Abgleich nie, das geht unter <a href="/aufraeumen?liste=doppelt">Aufräumen</a>.</p></form>
+{% endblock %}

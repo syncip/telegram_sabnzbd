@@ -10,7 +10,7 @@ from .webworld import ADMIN, LENA, PASSWORD, Browser, Web
 
 PAGES = ("/", "/wuensche", "/bibliothek", "/bibliothek?art=buch", "/bibliothek?stand=fehlt", "/downloads", "/kalender", "/meldungen", "/ich", "/neu",
          "/teil/uebersicht", "/teil/fuss", "/teil/downloads")
-ADMIN_PAGES = ("/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen")
+ADMIN_PAGES = ("/indexer", "/abgleich", "/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen")
 
 
 def test_every_page_renders(tmp_path, monkeypatch):

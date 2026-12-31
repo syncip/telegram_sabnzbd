@@ -18,6 +18,7 @@ from ..core.state import utcnow
 from ..sources.arr import ArrError
 from ..sources.sabnzbd import SabError
 from ..sources.tmdb import TmdbError
+from . import abgleich
 from .server import Ctx, admin, ctx, remote_poster
 
 log = logging.getLogger(__name__)
@@ -285,7 +286,8 @@ async def library(c: Ctx = Depends(ctx), art: str = "", stand: str = "", suche: 
     images = {(k, m["id"]): m for k, src in (("movie", await c.view.movies()), ("series", await c.view.series())) for m in src} if tiles else {}
     data = {"tiles": tiles[(seite - 1) * per:seite * per], "books": books[(seite - 1) * per:seite * per], "total": len(items), "art": art,
             "stand": stand, "suche": suche, "seite": seite, "pages": pages, "images": images, "has_books": c.tools.chaptarr is not None,
-            "author": author, "book_there": book_there, "errors": list(c.view.errors.values())}
+            "author": author, "book_there": book_there,
+            "findings": sum(abgleich.lines(c)[1].values()) if c.admin and not c.hx else 0, "errors": list(c.view.errors.values())}
     if c.hx and c.request.headers.get("hx-target") == "liste":
         return c.html("bibliothek_teil.html", **data)
     return c.page("bibliothek.html", "bibliothek", "Bibliothek", **data)
@@ -350,13 +352,8 @@ async def title(kind: str, arr_id: int, c: Ctx = Depends(ctx), staffel: int = 0)
             "german_name": next(iter(names_.values()), "") if names_ else "", "states": STATES, "day": movie_day(item) if kind == "movie" else None,
             "paused": key in c.hub.store.state.paused, "long": c.view.long,
             "may_delete": c.admin or c.may("delete") or (c.may("delete_own") and c.uid in owners),
-            "may_pause": c.admin or (c.may("pause") and c.uid in owners), "extra": await title_extra(c, kind, item)}
+            "may_pause": c.admin or (c.may("pause") and c.uid in owners), "extra": abgleich.for_title(c, kind, item)}
     return c.page("titel.html", "bibliothek", str(item.get("title") or "Titel"), **data)
-
-
-async def title_extra(c: Ctx, kind: str, item: dict) -> dict:
-    """Space for later parts (comparison with Plex)."""
-    return {}
 
 
 def episode(e: dict) -> dict:

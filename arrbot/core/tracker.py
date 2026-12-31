@@ -119,6 +119,10 @@ class Tracker:
                 log.warning("%s", e)
             self._sab_failed = True
 
+    @staticmethod
+    def imported() -> None:
+        """Set by the hub: something new is in the library (a wish or not)."""
+
     def sab_line(self, download_id: str | None) -> str | None:
         """'⏱ fertig ca. 21:45 Uhr (noch 23 min) · 4,2 GB' if SABnzbd knows the download."""
         q = self.sab_queue
@@ -161,6 +165,8 @@ class Tracker:
             if rec.get("id") in seen:
                 continue
             seen.append(rec.get("id"))
+            if rec.get("eventType") in IMPORTED:
+                self.imported()
             if rec.get("date"):
                 newest = max(newest, _parse(rec["date"]))
             arr_id = rec.get("movieId") if name == "radarr" else rec.get("seriesId")

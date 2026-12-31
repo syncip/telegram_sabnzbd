@@ -216,7 +216,7 @@ async def me(c: Ctx = Depends(ctx)) -> Response:
 
 
 def me_data(c: Ctx) -> dict:
-    return {"plex": c.hub.plex_store.get(c.uid), "login": c.site.accounts.login_of(c.uid), "quota": quota(c, c.uid),
+    return {"plex": c.hub.plex_store.get(c.uid), "jelly": c.hub.servers.jelly_of(c.uid), "has_jelly": c.hub.jelly is not None, "login": c.site.accounts.login_of(c.uid), "quota": quota(c, c.uid),
             "kinds": NOTICES, "wants": notify.prefs(c.hub.store, c.uid),
             "cap": c.tools.max_quality(c.uid), "has_plex": True, "user": c.users.users[c.uid],
             "new_off": c.hub.plex_store.get_meta(f"new_off:{c.uid}") == "1"}
@@ -277,6 +277,27 @@ async def plex_wait(c: Ctx = Depends(ctx)) -> Response:
     c.hub.plex_store.save(acc)
     c.hub.run_later(first_sync(c, acc))
     return c.html("ich_plex.html", code="", plex=acc, error="")
+
+
+@router.post("/ich/jellyfin")
+async def jelly_link(c: Ctx = Depends(ctx)) -> Response:
+    f = await c.form()
+    error = ""
+    try:
+        if c.hub.jelly is None:
+            raise plex.PlexError("Jellyfin ist nicht eingerichtet.")
+        ident, name = await c.hub.jelly.login(str(f.get("jname") or "").strip(), str(f.get("jpass") or ""))
+        c.hub.servers.link_jelly(c.uid, ident, name)
+        c.hub.run_later(first_sync(c, c.hub.servers.jelly_of(c.uid)))
+    except plex.PlexError as e:
+        error = str(e)
+    return c.html("ich_jellyfin.html", jelly=c.hub.servers.jelly_of(c.uid), error=error)
+
+
+@router.post("/ich/jellyfin/trennen")
+async def jelly_unlink(c: Ctx = Depends(ctx)) -> Response:
+    c.hub.servers.unlink_jelly(c.uid)
+    return c.html("ich_jellyfin.html", jelly=None, error="")
 
 
 async def first_sync(c: Ctx, acc: Any) -> None:

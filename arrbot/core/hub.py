@@ -32,13 +32,16 @@ from ..ai.tooltypes import promise
 from ..config import Config
 from ..sources import plex
 from ..sources.arr import ArrError, Radarr, Sonarr
+from ..sources.jellyfin import Jellyfin
 from ..sources.sabnzbd import SABnzbd, SabError
 from ..sources.tmdb import TMDB
 from .accounts import Accounts
 from .clock import Clock
+from .compare import Compare
 from .db import Database
 from .indexers import Indexers
 from .profiles import ProfileStore
+from .servers import JellyAccount, Servers
 from .state import Store, Tracked, utcnow
 from .tracker import Tracker
 from .users import BLOCKED, USER, UserStore
@@ -160,6 +163,9 @@ class Hub:
         self.profile_db = tools.profiles = ProfileStore(cfg.data_dir)
         self.plex_store = tools.plex_store = plex.PlexStore(cfg.data_dir)
         self.plex_client = tools.plex = plex.Plex(self.plex_store.client_id(), cfg.plex_url)
+        self.jelly = Jellyfin(cfg.jellyfin_url, cfg.jellyfin_api_key) if cfg.jellyfin_url and cfg.jellyfin_api_key else None
+        self.servers = tools.servers = Servers(self.plex_client, self.plex_store, self.jelly, self.db, self.users.is_admin)
+        self.compare = Compare(self.db, self.servers, self.radarr, self.sonarr, self.indexer.may_list)
         self.users.on_remove = self.on_user_removed
         self.users.on_role = self.on_role
         self.shield = guard.Guard(cfg.data_dir, cfg.spam_check)
@@ -177,6 +183,8 @@ class Hub:
         self.tracker.is_admin = self.users.is_admin
         self.tracker.live = self.started
         self.tracker.event = tools.event = self.db.event
+        self.tracker.imported = self.compare.soon
+        self.compare.problem = self.pilot_problem
         self.diagnosed: dict[str, float] = {}  # key -> when last explained (several commands per request)
         # "only in Korean": offer, wanted resolution
         self.lang_offers: dict[str, tuple[langpick.LangOffer, int]] = {}
@@ -213,6 +221,7 @@ class Hub:
         daily("tagesueberblick", self.inbox_job, time(19, 30))
         daily("deutsch", self.watch_job, time(9, 0))
         daily("wochenrueckblick", self.digest_job, time(10, 0))
+        every("abgleich", self.compare.tick, 60, first=90)
         every("plex", self.plex_sync_job, 6 * 3600, first=600)
         daily("neu_in_plex", self.new_in_plex_job, time(18, 0))
         daily("aufraeumen", self.cleanup_job, time(11, 0))
@@ -255,7 +264,7 @@ class Hub:
             task.cancel()
         self.save_buttons()
         self.store.save()
-        for svc in (self.radarr, self.sonarr, self.sab, self.tmdb, self.indexer, self.tools.chaptarr, self.plex_client):
+        for svc in (self.radarr, self.sonarr, self.sab, self.tmdb, self.indexer, self.tools.chaptarr, self.plex_client, self.jelly):
             if svc:
                 await svc.close()
         for db in (self.plex_store, self.profile_db, self.activity_db, self.rules, self.approvals, self.sites,
@@ -388,6 +397,7 @@ class Hub:
     def on_user_removed(self, uid: int) -> None:
         self.profile_db.forget_all(uid)
         self.plex_store.remove(uid)
+        self.servers.unlink_jelly(uid)
         self.activity_db.forget(uid)
         self.approvals.forget(uid)
         self.sites.forget(uid)
@@ -975,8 +985,8 @@ class Hub:
     async def media_report(self, fresh: bool = False) -> media.Report:
         r = self.media_state["report"]
         if fresh or r is None or (datetime.now(timezone.utc) - r.made) > timedelta(minutes=10):
-            accounts = [a for a in self.plex_store.all() if self.users.is_allowed(a.user_id)]
-            r = self.media_state["report"] = await media.collect(self.radarr, self.sonarr, self.plex_client, accounts)
+            accounts = [a for a in self.servers.accounts() if self.users.is_allowed(a.user_id)]
+            r = self.media_state["report"] = await media.collect(self.radarr, self.sonarr, self.servers, accounts)
         return r
 
     async def hear_title(self, chat_id: int, kind: str, arr_id: int) -> None:
@@ -1010,8 +1020,8 @@ class Hub:
         await self.say(chat_id, text, rows)
 
     async def cleanup_candidates(self) -> list[str]:
-        """Movies everybody with a linked Plex has watched, biggest first."""
-        accounts = self.plex_store.all()
+        """Movies everybody with a linked account has watched, biggest first."""
+        accounts = self.servers.accounts()
         if not accounts or not self.radarr:
             return []
         seen = None
@@ -1025,11 +1035,11 @@ class Hub:
         movies.sort(key=lambda m: -(m.get("sizeOnDisk") or 0))
         return [f"• {m.get('title')} ({m.get('year')}) · {extras._size(m['sizeOnDisk'])}" for m in movies[:5]]
 
-    async def plex_sync(self, a: plex.Account, ask: bool = False) -> int:
+    async def plex_sync(self, a: plex.Account | JellyAccount, ask: bool = False) -> int:
         """ask: after the regular sync, "wie fandest du X?" for up to 2 titles just watched."""
         fresh: list[plex.Item] = []
         try:
-            n = await plex.sync(self.plex_client, self.plex_store, self.profile_db, a, fresh)
+            n = await plex.sync(self.servers, self.plex_store, self.profile_db, a, fresh)
             log.info("Plex-Abgleich %s: %d neu gesehen", a.username, n)
         except plex.PlexError as e:
             log.warning("Plex-Abgleich %s: %s", a.username, e)
@@ -1077,7 +1087,7 @@ class Hub:
         self.disk_warned.update(low)
 
     async def plex_sync_job(self) -> None:
-        for a in self.plex_store.all():
+        for a in self.servers.accounts():
             try:
                 await self.plex_sync(a, ask=True)
             except plex.PlexError:
