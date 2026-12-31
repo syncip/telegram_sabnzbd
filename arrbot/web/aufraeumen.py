@@ -15,6 +15,7 @@ from ..core import tidy
 from ..core.tidy import DOUBLE, LISTS, NEVER, SEEN, STALE
 from ..sources.arr import ArrError
 from ..sources.plex import PlexError
+from . import doppelt
 from .server import Ctx, admin
 
 log = logging.getLogger(__name__)
@@ -44,9 +45,6 @@ def days_of(raw: object, what: str) -> int:
 
 
 async def load(c: Ctx, what: str, days: int, fresh: bool = False) -> list[Line]:
-    if what == DOUBLE:
-        return [Line(x.id, x.d.name, f"Weg: {x.d.drop.label}. Bleibt: {x.d.keep.label}" + ("" if x.d.sure else ". Die Laufzeit ist etwas anders"),
-                     x.d.drop.size, x.locked) for x in await copies(c, fresh)]
     out = []
     report = await c.hub.media_report(fresh=fresh)
     kept = c.hub.rules.kept()
@@ -57,33 +55,26 @@ async def load(c: Ctx, what: str, days: int, fresh: bool = False) -> list[Line]:
     return out
 
 
-async def copies(c: Ctx, fresh: bool = False) -> list[tidy.Copy]:
-    if fresh:
-        c.view._cache.pop("doppelt", None)
-    return await c.view.cached("doppelt", lambda: scan(c), 900)
-
-
-async def scan(c: Ctx) -> list[tidy.Copy]:
-    return tidy.copies(await c.hub.servers.contents(), c.tools._dupe_prefs())
-
-
 async def data(c: Ctx, what: str, days: int, fresh: bool = False) -> dict:
-    error, counts, lines = "", {}, []
+    error, counts, lines, twice = "", {}, [], {}
     try:
         report = await c.hub.media_report(fresh=fresh)
         counts = {k: len(tidy.pick(report, k, days_of(days if k == what else 0, k))) for k in (SEEN, STALE, NEVER)}
         error = "; ".join(report.errors)
-        lines = await load(c, what, days)
+        if what == DOUBLE:
+            twice = await doppelt.data(c, c.request.query_params)
+        else:
+            lines = await load(c, what, days)
     except (ArrError, PlexError) as e:
         error = str(e)
-    if what == DOUBLE:
-        counts[DOUBLE] = len(lines)
+    if twice:
+        counts[DOUBLE] = twice["found"]
     elif hit := c.view._cache.get("doppelt"):
-        counts[DOUBLE] = len(hit[1])
+        counts[DOUBLE] = len(doppelt.Doubles(c, hit[1]).groups)
     elif c.hub.compare.last.get("counts"):  # the last comparison knows it without asking the server again
         counts[DOUBLE] = sum(r.copies for r in c.hub.compare.rows())
     linked = {a.user_id for a in c.hub.servers.accounts()}
-    return {"what": what, "days": days, "all_days": DAYS, "lists": LISTS, "counts": counts, "lines": lines[:PER], "total": len(lines), "error": error,
+    return {**twice, "what": what, "days": days, "all_days": DAYS, "lists": LISTS, "counts": counts, "lines": lines[:PER], "total": len(lines), "error": error,
             "missing": [u.name or str(u.id) for u in c.users.users.values() if c.users.is_allowed(u.id) and u.id not in linked],
             "linked": len(linked), "stoppt": what in (STALE, NEVER) and bool(c.hub.media_state["report"] and c.hub.media_state["report"].failed)}
 
@@ -113,7 +104,7 @@ async def check(c: Ctx = Depends(admin)) -> Response:
 
 
 async def chosen(c: Ctx, f, what: str, days: int, fresh: bool = False) -> list[Line]:
-    if what not in LISTS:
+    if what not in LISTS or what == DOUBLE:
         raise HTTPException(400, "Diese Angabe passt nicht.")
     ids = {str(x) for x in f.getlist("id")}
     return [x for x in await load(c, what, days, fresh) if x.id in ids and not x.locked]
@@ -126,11 +117,7 @@ async def delete(c: Ctx = Depends(admin)) -> Response:
     what, days = str(f.get("liste")), days_of(f.get("tage"), str(f.get("liste")))
     hits = await chosen(c, f, what, days, fresh=True)
     ids = {x.id for x in hits}
-    if what == DOUBLE:
-        failed = await tidy.delete_copies(c.hub.servers, c.hub.radarr, c.hub.sonarr, [x for x in await copies(c) if x.id in ids])
-        c.view._cache.pop("doppelt", None)
-    else:
-        failed = await c.hub.delete_titles([t for t in (await c.hub.media_report()).titles if f"{t.service}:{t.arr_id}" in ids])
+    failed = await c.hub.delete_titles([t for t in (await c.hub.media_report()).titles if f"{t.service}:{t.arr_id}" in ids])
     c.view.forget()
     c.hub.compare.soon()
     log.info("Aufgeräumt von %s: %s Titel, %s nicht", c.uid, len(hits) - len(failed), len(failed))

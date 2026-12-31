@@ -283,9 +283,9 @@ def create_app(site: Site) -> FastAPI:
 
     app.state.render = render
 
-    from . import abgleich, account, admin as admin_pages, aufraeumen, indexer, neu, pages, zaehler
+    from . import abgleich, account, admin as admin_pages, aufraeumen, doppelt, indexer, neu, pages, zaehler
 
-    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen):
+    for part in (account, pages, neu, admin_pages, indexer, zaehler, abgleich, aufraeumen, doppelt):
         app.include_router(part.router)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

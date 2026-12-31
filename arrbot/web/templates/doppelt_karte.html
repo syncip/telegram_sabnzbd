@@ -1,0 +1,14 @@
+{% import '_m.html' as m with context %}
+<form class="card dup" hx-post="/aufraeumen/doppelt/wahl" hx-trigger="change" hx-include="#filter" hx-target="this" hx-swap="outerHTML"><input type="hidden" name="gruppe" value="{{ g.id }}">
+<div class="row between"><h3>{{ g.name }}{% if own %} {{ m.badge('selbst ausgewählt', 'load') }}{% endif %}</h3><span class="row">
+{% if gone %}<button type="button" class="small-btn" hx-post="/aufraeumen/doppelt/wahl" hx-trigger="click" hx-vals='{"was":"alle"}'>Alle behalten</button>{% endif %}
+{% if own %}<button type="button" class="small-btn" hx-post="/aufraeumen/doppelt/wahl" hx-trigger="click" hx-vals='{"was":"vorschlag"}'>Vorschlag nehmen</button>{% endif %}
+{% if alike > 1 %}<button type="button" class="small-btn" hx-post="/aufraeumen/doppelt/wie" hx-trigger="click" hx-target="#hinweis" hx-swap="innerHTML">Genauso für alle {{ alike }} Folgen</button>{% endif %}</span></div>
+{% if error %}<p class="card bad">{{ error }}</p>{% endif %}
+{% for v in g.versions %}{% set weg = v.key in gone %}<div class="ver {% if weg %}weg{% endif %}"><div><strong>{{ v.res_text }}, {{ v.sound }}</strong> <span class="nowrap num">{{ v.size|gb }}</span>
+<div class="sub small">{{ (v.duration // 60000) ~ ' Min.' if v.duration else 'Laufzeit unbekannt' }}{% if v.codec %}, {{ v.codec }}{% endif %}{% if v.bitrate %}, {{ (v.bitrate / 1000)|round(1)|string|replace('.', ',') }} Mbit/s{% endif %}{% if v.library %}, {{ v.library }}{% endif %}{% if v.arr %}, von {{ v.arr }} verwaltet{% endif %}</div>
+<div class="sub small datei">{{ v.file or 'Dateiname unbekannt' }}</div>
+{% if v.locked %}{{ m.badge(v.locked, 'off') }}{% elif loop.first and not own %}{{ m.badge('beste Version', 'ok') }}{% elif g.why[v.key] and not weg %}{{ m.badge(g.why[v.key], 'warn' if v.key in g.ask else '') }}{% endif %}</div>
+<div class="pick" role="radiogroup" aria-label="{{ v.res_text }}, {{ v.sound }}"><label><input type="radio" id="b-{{ v.key }}" name="v:{{ v.key }}" value="bleibt" {% if not weg %}checked{% endif %}><span>Behalten</span></label><label><input type="radio" id="w-{{ v.key }}" name="v:{{ v.key }}" value="weg" {% if weg %}checked{% endif %} {% if v.locked %}disabled{% endif %}><span>Löschen</span></label></div></div>{% endfor %}
+{% if lost %}<p class="sub small">{{ lost }} kennt die Datei, die bleibt, nicht. Damit nichts neu geladen wird, sucht {{ lost }} diesen Titel danach nicht mehr.</p>{% endif %}</form>
+{% if oob is defined %}{% include 'doppelt_leiste.html' %}{% endif %}

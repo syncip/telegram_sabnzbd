@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -14,7 +14,7 @@ from . import dupes
 from .cleanup import Rule
 from .mediamgr import PROTECT_DAYS
 from .media import Report, Title
-from .servers import Contents, Servers
+from .servers import Servers
 
 log = logging.getLogger(__name__)
 
@@ -46,67 +46,135 @@ def pick(report: Report, what: str, days: int) -> list[Title]:
 
 # ---- duplicates -----------------------------------------------------------------------------------------------------
 @dataclass
-class Copy:
-    id: str  # Plex:<title>:<version>
-    server: str
-    d: dupes.Dupe
-    locked: str = ""
+class Scan:
+    """What the server showed, before any wish is applied: changing the wish does not ask the server again."""
+
+    server: str = ""
+    metas: list[dict] = field(default_factory=list)
+    pending: int = 0  # audio tracks still to be asked
+    known: dict[str, tuple[str, str, int]] = field(default_factory=dict)  # file name -> (Radarr | Sonarr, path inside the title's folder, size)
 
 
 def folder(path: str) -> str:
     return re.split(r"[\\/][^\\/]*$", path)[0]
 
 
-def copies(there: Contents, prefs: dict) -> list[Copy]:
-    """Plex first: both servers usually show the same files, and only Plex deletes a single file safely."""
-    server = next((s for s in ("Plex", "Jellyfin") if s in there.metas), None)
-    if server is None:
-        return []
-    out = []
-    for d in dupes.find(there.metas[server], prefs).items:
-        c = Copy(f"{server}:{d.drop.rating_key}:{d.drop.media_id}", server, d)
-        if server == "Jellyfin":
-            a, b = folder(d.drop.file), folder(d.keep.file)
-            # Jellyfin deletes the whole folder of a film. That must never take the good file along.
-            if not d.ext or d.ext[0] != "movie":
-                c.locked = "Einzelne Folgen löscht Jellyfin nicht sicher, bitte von Hand"
-            elif not a or a == b or b.startswith((a + "/", a + "\\")):
-                c.locked = "Beide liegen im selben Ordner, Jellyfin würde beide löschen"
-        out.append(c)
+def slashes(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def doubles(scan: Scan, prefs: dict) -> list[dupes.Group]:
+    out = dupes.collect(scan.metas, prefs)
+    folders: dict[str, set[str]] = {}
+    if scan.server == "Jellyfin":
+        for m in scan.metas:
+            for x in m.get("Media") or []:
+                for p in x.get("Part") or []:
+                    folders.setdefault(folder(slashes(p.get("file") or "")), set()).add(p.get("file") or "")
+    for g in out:
+        for v in g.versions:
+            path = slashes(v.file)
+            hit = scan.known.get(path.rsplit("/", 1)[-1].lower())
+            if hit and hit[2] in (0, v.size):
+                v.arr, rel, _ = hit
+                v.home = path[: -len(rel)].rstrip("/") if path.lower().endswith("/" + rel.lower()) else folder(path)
+            if scan.server == "Jellyfin" and not v.locked:
+                # Jellyfin deletes the whole folder of a film. That must never take a good file along.
+                a = folder(path)
+                if g.kind != "movie":
+                    v.locked = "Einzelne Folgen löscht Jellyfin nicht sicher, bitte von Hand"
+                elif not a or any(files - {v.file} for f, files in folders.items() if f == a or f.startswith(a + "/")):
+                    v.locked = "Im selben Ordner liegt noch mehr, Jellyfin würde alles löschen"
+        if any(v.locked for v in g.versions):
+            dupes.plan(g, prefs)
     return out
 
 
-async def delete_copies(servers: Servers, radarr: Any, sonarr: Any, items: list[Copy]) -> list[str]:
-    """Returns what did not work. Radarr/Sonarr look at the folders again afterwards."""
-    failed, rescan = [], set()
-    for c in items:
-        try:
-            if c.locked:
-                raise PlexError(c.locked)
-            if c.server == "Plex":
-                acc = servers.plex_owner()
-                if acc is None:
-                    raise PlexError("Plex ist nicht mehr verbunden.")
-                await servers.plex.delete_media(acc, c.d.drop.rating_key, c.d.drop.media_id)
-            else:
-                assert servers.jelly is not None
-                await servers.jelly.delete(str(c.d.drop.media_id))
-            if c.d.ext:
-                rescan.add(c.d.ext)
-        except PlexError as e:
-            failed.append(f"{c.d.name}: {e}")
+async def scan(servers: Servers, radarr: Any, sonarr: Any) -> Scan:
+    """Plex first: both servers usually show the same files, and only Plex deletes a single file safely."""
+    there = await servers.contents()
+    server = next((s for s in ("Plex", "Jellyfin") if s in there.metas), None)
+    if server is None:
+        return Scan()
+    out = Scan(server, there.metas[server], there.pending)
     try:
-        films = {e for k, e in rescan if k == "movie"}
-        shows = {str(e).lower() for k, e in rescan if k == "series"}
-        if films and radarr and (ids := [m["id"] for m in await radarr.library() if m.get("tmdbId") in films]):
-            await radarr.command("RescanMovie", movieIds=ids)
-        if shows and sonarr:
-            for s in await sonarr.library():
-                if (s.get("title") or "").lower() in shows:
-                    await sonarr.command("RescanSeries", seriesId=s["id"])
+        for m in await radarr.library() if radarr else ():
+            f = m.get("movieFile") or {}
+            if rel := slashes(f.get("relativePath") or ""):
+                out.known[rel.rsplit("/", 1)[-1].lower()] = ("Radarr", rel, int(f.get("size") or 0))
+        shows = {g.tvdb for g in dupes.collect(out.metas, dupes.DEFAULT_PREFS) if g.tvdb} if sonarr else set()
+        for s in await sonarr.library() if shows else ():
+            if s.get("tvdbId") in shows:
+                for f in await sonarr.episode_files(s["id"]):
+                    if rel := slashes(f.get("relativePath") or ""):
+                        out.known[rel.rsplit("/", 1)[-1].lower()] = ("Sonarr", rel, int(f.get("size") or 0))
+    except ArrError as e:
+        log.info("Welche Dateien Radarr und Sonarr kennen: %s", e)
+    return out
+
+
+def loses(g: dupes.Group, gone: set[str]) -> str:
+    """Radarr/Sonarr lose their file and do not see the one that stays: they would load it again."""
+    v = next((v for v in g.versions if v.key in gone and v.arr), None)
+    if v is None or any(slashes(x.file).startswith(v.home + "/") for x in g.versions if x.key not in gone):
+        return ""
+    return v.arr
+
+
+async def delete_copies(servers: Servers, radarr: Any, sonarr: Any, items: list[tuple[dupes.Group, set[str]]],
+                        step: Callable[[], None] = lambda: None) -> list[str]:
+    """Returns what did not work. Radarr/Sonarr look at the folders again afterwards."""
+    failed: list[str] = []
+    done: list[tuple[dupes.Group, set[str]]] = []
+    for g, keys in items:
+        gone = set()
+        for v in g.versions:
+            if v.key not in keys:
+                continue
+            try:
+                if v.locked:
+                    raise PlexError(v.locked)
+                if servers.plex_owner():
+                    await servers.plex.delete_media(servers.plex_owner(), v.rating_key, v.media_id)
+                elif servers.jelly is not None:
+                    await servers.jelly.delete(str(v.media_id))
+                else:
+                    raise PlexError("Plex ist nicht mehr verbunden.")
+                gone.add(v.key)
+            except PlexError as e:
+                failed.append(f"{g.name}: {e}")
+            step()
+        if gone:
+            done.append((g, gone))
+    try:
+        await _tell_arr(radarr, sonarr, done)
     except ArrError as e:
         log.info("Neu einlesen nach dem Aufräumen: %s", e)
+        failed.append(f"Radarr oder Sonarr konnten nicht neu einlesen: {e}")
     return failed
+
+
+async def _tell_arr(radarr: Any, sonarr: Any, done: list[tuple[dupes.Group, set[str]]]) -> None:
+    films = {g.ext[1]: loses(g, gone) for g, gone in done if g.ext and g.kind == "movie"}
+    if films and radarr:
+        ids = []
+        for m in await radarr.library():
+            if m.get("tmdbId") in films:
+                ids.append(m["id"])
+                if films[m["tmdbId"]] and m.get("monitored"):
+                    await radarr.set_monitored(m["id"], False)
+        if ids:
+            await radarr.command("RescanMovie", movieIds=ids)
+    shows = [(g, loses(g, gone)) for g, gone in done if g.kind == "series"]
+    if shows and sonarr:
+        for s in await sonarr.library():
+            mine = [(g, lost) for g, lost in shows if g.tvdb == s.get("tvdbId") or (g.tvdb is None and g.show.lower() == (s.get("title") or "").lower())]
+            if not mine:
+                continue
+            if lost := {g.name.rsplit(" ", 1)[-1] for g, away in mine if away}:
+                await sonarr.set_episodes_monitored([e["id"] for e in await sonarr.episodes(s["id"])
+                                                     if f"S{e['seasonNumber']:02d}E{e['episodeNumber']:02d}" in lost], False)
+            await sonarr.command("RescanSeries", seriesId=s["id"])
 
 
 # ---- "Filme, die alle gesehen haben, nach 60 Tagen löschen" -------------------------------------------------------------

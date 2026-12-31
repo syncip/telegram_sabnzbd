@@ -589,11 +589,26 @@ class FakeWorld:
                 "Part": [{"id": key * 10 + n, "file": f"/data/{x.get('folder', key)}/{key}-{n}.mkv", "size": (8 - 3 * n) * GB + hash(str(x["langs"])) % 1000, "Stream": [
                     {"streamType": 2, "languageCode": CODES[y], "language": y} for y in x["langs"]]}]}
 
+    def twice(self, tmdb, *versions, arr=None):
+        """More versions of a film in Plex: {res, langs, gb, min, file, rate}. arr: which of them Radarr knows."""
+        self.on_server["movie"][tmdb]["versions"] = {tmdb * 10 + i: v for i, v in enumerate(versions)}
+        if arr is not None:
+            f = next(m for m in self.movies.values() if m["tmdbId"] == tmdb)["movieFile"]
+            f.update(relativePath=versions[arr]["file"].rsplit("/", 1)[-1], size=int(versions[arr]["gb"] * GB))
+
+    @staticmethod
+    def _version(i, v):
+        return {"id": i, "videoResolution": {2160: "4k"}.get(v["res"], str(v["res"])), "height": v["res"], "bitrate": v.get("rate", 8000),
+                "duration": v.get("min", 100) * 60000, "videoCodec": v.get("codec", "h264"),
+                "Part": [{"id": i, "file": v["file"], "size": int(v["gb"] * GB), "Stream": [
+                    {"streamType": 2, **({"languageCode": CODES[y]} if y in CODES else {})} for y in v["langs"]]}]}
+
     def _plex_movie(self, tmdb, x, tok):
         m, seen = self.known_movies.get(tmdb) or {}, x["seen"].get(tok)
         out = {"type": "movie", "ratingKey": str(tmdb), "title": m.get("title") or x.get("title"), "year": m.get("year") or x.get("year"),
                "Guid": [{"id": f"tmdb://{tmdb}"}], "Genre": [], "addedAt": x["added"], "duration": 6000000,
-               "Media": [self._media(tmdb, x if i == 0 else {**x, "res": 720}, i) for i in range(x["copies"])]}
+               "Media": [self._version(i, v) for i, v in x["versions"].items()] if "versions" in x else
+               [self._media(tmdb, x if i == 0 else {**x, "res": 720}, i) for i in range(x["copies"])]}
         if seen is not None:
             out.update(viewCount=1, lastViewedAt=unix(-seen))
         elif x.get("half", {}).get(tok):
@@ -616,7 +631,11 @@ class FakeWorld:
             return box(machineIdentifier="maschine", version="1.40")
         if method == "DELETE":
             m = re.fullmatch(r"/library/metadata/(\d+)/media/(\d+)", path)
-            self.on_server["movie"][int(m[1])]["copies"] -= 1
+            x = self.on_server["movie"][int(m[1])]
+            if "versions" in x:
+                del x["versions"][int(m[2])]
+            else:
+                x["copies"] -= 1
             self.deleted.append(("plex", m[2]))
             return {}
         if path == "/library/sections":

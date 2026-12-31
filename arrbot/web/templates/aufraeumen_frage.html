@@ -1,4 +1,4 @@
-<form class="stack" hx-post="/aufraeumen/loeschen" hx-disabled-elt="find button.danger" data-zu><h2>{{ hits|length }} {{ ('Datei' if hits|length == 1 else 'Dateien') if what == 'doppelt' else 'Titel' }} endgültig löschen?</h2><p>{{ size|gb }} werden frei. {{ 'Die bessere Version bleibt jeweils da.' if what == 'doppelt' else 'Die Dateien sind dann weg, auch in Plex und Jellyfin.' }}</p>
+<form class="stack" hx-post="/aufraeumen/loeschen" hx-disabled-elt="find button.danger" data-zu><h2>{{ hits|length }} Titel endgültig löschen?</h2><p>{{ size|gb }} werden frei. Die Dateien sind dann weg, auch in Plex und Jellyfin.</p>
 <input type="hidden" name="liste" value="{{ what }}"><input type="hidden" name="tage" value="{{ days }}">
-<ul class="lang">{% for l in hits %}<li><input type="hidden" name="id" value="{{ l.id }}">{{ l.name }} <span class="sub small">{{ l.size|gb }}{% if what == 'doppelt' %}. {{ l.info }}{% endif %}</span></li>{% endfor %}</ul>
+<ul class="lang">{% for l in hits %}<li><input type="hidden" name="id" value="{{ l.id }}">{{ l.name }} <span class="sub small">{{ l.size|gb }}</span></li>{% endfor %}</ul>
 <div class="row"><button class="danger">Endgültig löschen<span class="wait"> …</span></button><button type="button" data-do="zu">Abbrechen</button></div></form>

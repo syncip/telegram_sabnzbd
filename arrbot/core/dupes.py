@@ -24,7 +24,8 @@ from typing import Any
 from .media import size_text
 
 DEFAULT_PREFS = {"languages": ["de", "en"], "resolutions": ["2160", "1080", "720", "576", "480", "sd"],
-                 "language_first": True, "similarity": 97}
+                 "language_first": True, "similarity": 97,
+                 "multi": False, "small": False, "per_resolution": False}
 LANG = {"ger": "de", "deu": "de", "de": "de", "german": "de", "deutsch": "de", "eng": "en", "en": "en",
         "english": "en", "englisch": "en", "fre": "fr", "fra": "fr", "fr": "fr", "spa": "es", "es": "es",
         "ita": "it", "it": "it", "jpn": "ja", "ja": "ja"}
@@ -66,12 +67,31 @@ class Version:
     resolution: str
     bitrate: int
     languages: list[str] = field(default_factory=list)
+    open_audio: bool = False  # a track without a language: could be German
+    codec: str = ""
+    library: str = ""
+    show_id: int | None = None  # TVDB
+    locked: str = ""  # why it must not be deleted
+    guess: bool = False  # the title was only recognised by its name
+    arr: str = ""  # Radarr | Sonarr: the file it knows
+    home: str = ""  # folder of the title that Radarr/Sonarr look into
+
+    @property
+    def key(self) -> str:
+        return f"{self.rating_key}:{self.media_id}"
+
+    @property
+    def res_text(self) -> str:
+        return "4K" if self.resolution == "2160" else f"{self.resolution}p" if self.resolution.isdigit() else "SD"
+
+    @property
+    def sound(self) -> str:
+        return " + ".join([LANG_NAME.get(x, x) for x in self.languages] + (["unbekannt"] if self.open_audio else [])) or "Ton unbekannt"
 
     @property
     def label(self) -> str:
-        res = "4K" if self.resolution == "2160" else (f"{self.resolution}p" if self.resolution.isdigit() else "SD")
         langs = "/".join(LANG_NAME.get(x, x) for x in self.languages) or "Sprache ?"
-        return f"{res} · {langs} · {self.duration // 60000} Min. · {size_text(self.size)}"
+        return f"{self.res_text} · {langs} · {self.duration // 60000} Min. · {size_text(self.size)}"
 
 
 @dataclass
@@ -84,6 +104,7 @@ class Dupe:
     similarity: float  # percent
     sure: bool
     ext: tuple[str, int | str] | None = None  # ("movie", tmdb) / ("series", show title) for the rescan
+    why: str = ""  # not sure: what makes it different
 
 
 @dataclass
@@ -110,7 +131,8 @@ def rank(v: Version, prefs: dict) -> tuple:
     resolutions = prefs.get("resolutions") or DEFAULT_PREFS["resolutions"]
     res = resolutions.index(v.resolution) if v.resolution in resolutions else len(resolutions)
     first = (lang, res) if prefs.get("language_first", True) else (res, lang)
-    return (*first, -v.bitrate, -v.size)
+    more = 0 if prefs.get("multi") and len(v.languages) > 1 else 1
+    return (*first, more, v.size, -v.bitrate) if prefs.get("small") else (*first, more, -v.bitrate, -v.size)
 
 
 def versions_of(meta: dict) -> list[Version]:
@@ -118,35 +140,24 @@ def versions_of(meta: dict) -> list[Version]:
     for m in meta.get("Media") or []:
         parts = m.get("Part") or []
         langs: list[str] = []
+        unknown = False
         for p in parts:
             for st in p.get("Stream") or []:
                 if st.get("streamType") == 2:
                     code = norm_language(st.get("languageCode") or st.get("language"))
+                    unknown = unknown or code is None
                     if code and code not in langs:
                         langs.append(code)
         out.append(Version(str(meta.get("ratingKey")), m.get("id") or 0, meta.get("title") or "?",
                            (parts[0].get("file") or "") if parts else "", sum(int(p.get("size") or 0) for p in parts),
                            int(m.get("duration") or meta.get("duration") or 0), norm_resolution(m.get("videoResolution")),
-                           int(m.get("bitrate") or 0), langs))
+                           int(m.get("bitrate") or 0), langs, unknown or not langs,
+                           str(m.get("videoCodec") or "").upper(), str(meta.get("_library") or ""), meta.get("_show")))
     return out
 
 
-def _guid(meta: dict) -> str | None:
-    for g in meta.get("Guid") or []:
-        gid = str(g.get("id") or "")
-        if gid.startswith(("tmdb://", "imdb://")):
-            return gid
-    return None
-
-
-def _key(meta: dict) -> tuple | None:
-    if meta.get("type") == "episode":
-        show = meta.get("grandparentRatingKey") or meta.get("grandparentTitle")
-        if show is None or meta.get("index") is None:
-            return None
-        return ("ep", str(show), int(meta.get("parentIndex") or 0), int(meta["index"]))
-    g = _guid(meta)
-    return ("movie", g) if g else None
+def _ids(meta: dict) -> list[str]:
+    return [i for g in meta.get("Guid") or [] if (i := str(g.get("id") or "")).startswith(("tmdb://", "imdb://", "tvdb://"))]
 
 
 def name_of(meta: dict) -> str:
@@ -155,46 +166,175 @@ def name_of(meta: dict) -> str:
     return f"{meta.get('title', '?')} ({meta['year']})" if meta.get("year") else meta.get("title", "?")
 
 
-def groups(metas: list[dict]) -> list[list[dict]]:
-    """Titles that are the same content: one title with several versions, or several titles with one id."""
-    by: dict[tuple, list[dict]] = {}
-    alone: list[list[dict]] = []
+def _titles(metas: list[dict]) -> list[list[dict]]:
+    """Every title once, with all its entries: other libraries, one shared id is enough, at last the same name and year."""
+    by: dict[tuple, list[dict]] = {}  # token -> its title
+    names: dict[tuple, list[list[dict]]] = {}
+    out: list[list[dict]] = []
+    nameless: list[dict] = []
     for m in metas:
-        k = _key(m)
-        if k is None:
-            if len(m.get("Media") or []) > 1:
-                alone.append([m])
+        tokens: list[tuple]
+        if m.get("type") == "episode":
+            show = f"tvdb:{m['_show']}" if m.get("_show") else m.get("grandparentRatingKey") or m.get("grandparentTitle")
+            tokens = [("ep", str(show), int(m.get("parentIndex") or 0), int(m["index"]))] if show and m.get("index") is not None else []
+        else:
+            tokens = [("movie", i) for i in _ids(m)]
+            if not tokens:
+                nameless.append(m)
+                continue
+        known = list({id(by[t]): by[t] for t in tokens if t in by}.values())
+        if known:
+            g, *others = known
+        else:
+            g, others = [], []
+            out.append(g)
+        for old in others:  # this entry has the id of both: they were the same title all along
+            g += old
+            by.update({t: g for t, x in by.items() if x is old})
+            old.clear()
+        g.append(m)
+        by.update({t: g for t in tokens})
+    out = [g for g in out if g]
+    for g in out:
+        if g[0].get("type") != "episode":
+            for k in {_name_key(m) for m in g} - {None}:
+                names.setdefault(k, []).append(g)  # type: ignore[arg-type]
+    for m in nameless:  # the server did not recognise it
+        k = _name_key(m)
+        same = names.get(k, []) if k else []
+        if len(same) == 1:
+            same[0].append(m)
+        else:
+            out.append([m])
+            if k and not same:
+                names[k] = [out[-1]]
+    return out
+
+
+def _name_key(m: dict) -> tuple | None:
+    name = re.sub(r"[^a-z0-9äöüß]+", "", str(m.get("title") or "").lower())
+    return (name, int(m["year"])) if name and m.get("year") else None
+
+
+def groups(metas: list[dict]) -> list[list[dict]]:
+    """Titles that are the same content: one title with several versions, or several entries of one title."""
+    return [g for g in _titles(metas) if sum(len(x.get("Media") or []) for x in g) > 1]
+
+
+@dataclass
+class Group:
+    """One film or episode with all its versions, best first, and what the wishes say about them."""
+
+    id: str
+    name: str
+    kind: str  # movie | series
+    show: str  # title of the show
+    ext: tuple[str, int | str] | None
+    versions: list[Version]
+    drop: set[str] = field(default_factory=set)  # keys that may go
+    why: dict[str, str] = field(default_factory=dict)  # key -> why it stays although it is not the best one
+    better: dict[str, Version] = field(default_factory=dict)  # key -> the version that stays instead of it
+    ask: set[str] = field(default_factory=set)  # stays, but a person might see it differently
+
+    @property
+    def tvdb(self) -> int | None:
+        return self.versions[0].show_id
+
+
+def collect(metas: list[dict], prefs: dict) -> list[Group]:
+    """Everything that is there more than once. Files are never counted twice, however many libraries show them."""
+    titles = _titles(metas)
+    inside: dict[str, list[str]] = {}  # file -> what is in it: a double episode belongs to both
+    for g in titles:
+        for path in {p.get("file") for m in g for x in m.get("Media") or [] for p in x.get("Part") or []}:
+            if path:
+                inside.setdefault(path, []).append(name_of(g[0]))
+    out = []
+    for g in titles:
+        if sum(len(x.get("Media") or []) for x in g) < 2:
             continue
-        by.setdefault(k, []).append(m)
-    out = [g for g in by.values() if sum(len(x.get("Media") or []) for x in g) > 1]
-    return out + alone
+        seen: dict[str, Version] = {}
+        for m in g:
+            for v in versions_of(m):
+                old = seen.setdefault(v.file or v.key, v)
+                if old is not v and v.library and v.library not in old.library.split(", "):
+                    old.library = f"{old.library}, {v.library}".strip(", ")
+        if len(seen) < 2:
+            continue
+        name = name_of(g[0])
+        for v in seen.values():
+            if others := [n for n in inside.get(v.file, []) if n != name]:
+                v.locked = f"Enthält auch {', '.join(others[:3])}"
+        out.append(_group(g, name, list(seen.values())))
+        plan(out[-1], prefs)
+    return out
+
+
+def _group(g: list[dict], name: str, versions: list[Version]) -> Group:
+    first, ext = g[0], None
+    series = first.get("type") == "episode"
+    if series:
+        ext = ("series", first.get("grandparentTitle") or "")
+    elif tm := next((i[7:] for m in g for i in _ids(m) if i.startswith("tmdb://") and i[7:].isdigit()), None):
+        ext = ("movie", int(tm))
+    out = Group(min(v.key for v in versions), name, "series" if series else "movie", str(first.get("grandparentTitle") or "") if series else "",
+                ext, versions)
+    if not series and len({bool(_ids(m)) for m in g}) == 2:
+        for v in versions:
+            v.guess = True
+    return out
+
+
+def plan(g: Group, prefs: dict) -> None:
+    """What stays, what may go. Only versions of the same length compete: a longer cut is something else."""
+    threshold = float(prefs.get("similarity") or DEFAULT_PREFS["similarity"])
+    g.versions.sort(key=lambda v: rank(v, prefs))
+    g.drop, g.why, g.better, g.ask = set(), {}, {}, set()
+    best = g.versions[0]
+    cuts: list[list[Version]] = []  # what stays of each length, best first
+    for v in g.versions:
+        cut = next((c for c in cuts if similarity(c[0], v) >= threshold), None)
+        if cut is None:
+            if cuts:
+                sim = similarity(best, v)
+                g.better[v.key] = best
+                g.why[v.key] = ("Laufzeit unbekannt" if not sim else f"{abs(v.duration - best.duration) / 60000:.0f} Min. "
+                                f"{'länger' if v.duration > best.duration else 'kürzer'}, vielleicht eine andere Fassung")
+                if sim >= threshold - UNSURE_SPAN:
+                    g.ask.add(v.key)
+            cuts.append([v])
+            continue
+        g.better[v.key] = cut[0]
+        german = any("de" in x.languages for x in cut)
+        if v.locked:
+            g.why[v.key] = v.locked
+        elif v.guess:
+            g.why[v.key] = "Nur am Namen erkannt"
+            g.ask.add(v.key)
+        elif not german and "de" in v.languages:
+            g.why[v.key] = "Einzige Version mit deutschem Ton"
+            g.ask.add(v.key)
+            cut.append(v)
+        elif not german and v.open_audio:
+            g.why[v.key] = "Tonspur unbekannt, vielleicht Deutsch"
+            g.ask.add(v.key)
+        elif prefs.get("per_resolution") and all(x.resolution != v.resolution for x in cut):
+            g.why[v.key] = "Beste in dieser Auflösung"
+            cut.append(v)
+        else:
+            g.drop.add(v.key)
 
 
 def find(metas: list[dict], prefs: dict) -> DupeJob:
     """metas: Plex titles with their Media (and audio streams for the groups that matter)."""
-    threshold = float(prefs.get("similarity") or DEFAULT_PREFS["similarity"])
     job = DupeJob()
-    for g in groups(metas):
-        vs = [v for m in g for v in versions_of(m)]
-        if len(vs) < 2:
-            continue
-        best = min(vs, key=lambda v: rank(v, prefs))
-        name = name_of(g[0])
-        ext: tuple | None = None
-        if g[0].get("type") == "episode":
-            ext = ("series", g[0].get("grandparentTitle") or "")
-        else:
-            tm = next((str(x.get("id"))[7:] for x in g[0].get("Guid") or [] if str(x.get("id", "")).startswith("tmdb://")), None)
-            ext = ("movie", int(tm)) if tm and tm.isdigit() else None
-        for v in vs:
-            if v is best or (v.file and v.file == best.file):  # the same file in two libraries: deleting one would delete both
-                continue
-            sim = similarity(best, v)
-            if sim >= threshold:
-                job.items.append(Dupe(name, best, v, sim, True, ext))
-            elif sim >= threshold - UNSURE_SPAN:
-                job.items.append(Dupe(name, best, v, sim, False, ext))
-            else:
+    for g in collect(metas, prefs):
+        for v in g.versions[1:]:
+            best = g.better[v.key]
+            sure = v.key in g.drop
+            if sure or v.key in g.ask:
+                job.items.append(Dupe(g.name, best, v, similarity(best, v), sure, g.ext, "" if sure else g.why[v.key]))
+            elif not v.locked and similarity(best, v) < float(prefs.get("similarity") or DEFAULT_PREFS["similarity"]):
                 job.other_cuts += 1
     job.items.sort(key=lambda d: (not d.sure, -d.drop.size))
     return job
@@ -205,8 +345,10 @@ def prefs_text(prefs: dict) -> str:
     langs = " vor ".join(LANG_NAME.get(x, x) for x in prefs.get("languages") or []) or "egal"
     res = prefs.get("resolutions") or []
     res_t = " vor ".join(("4K" if r == "2160" else f"{r}p" if r.isdigit() else r.upper()) for r in res[:3])
+    more = "".join(text for k, text in (("multi", "; mehrere Sprachen bevorzugt"), ("small", "; sonst die kleinere Datei"),
+                                        ("per_resolution", "; je Auflösung bleibt eine")) if prefs.get(k))
     order = "Sprache zuerst" if prefs.get("language_first", True) else "Auflösung zuerst"
-    return (f"Behalten wird: {langs}; Auflösung {res_t}; {order}. Gleich ab {prefs.get('similarity')} % "
+    return (f"Behalten wird: {langs}; Auflösung {res_t}; {order}{more}. Gleich ab {prefs.get('similarity')} % "
             "gleicher Laufzeit.")
 
 
@@ -224,7 +366,7 @@ def preview(job: DupeJob, prefs: dict) -> tuple[str, list[tuple[str, str]]]:
     if unsure:
         lines.append(f"\n❓ {len(unsure)} ähnlich, aber nicht sicher gleich (andere Schnittfassung?) – "
                      "die frage ich einzeln:")
-        lines += [f"• {d.name}: {d.similarity:.0f} % ähnlich" for d in unsure[:6]]
+        lines += [f"• {d.name}: {d.why or f'{d.similarity:.0f} % ähnlich'}" for d in unsure[:6]]
     if job.other_cuts:
         lines.append(f"\nℹ️ {job.other_cuts}× gleicher Titel mit deutlich anderer Laufzeit – lasse ich in Ruhe.")
     if job.no_details:
@@ -252,7 +394,7 @@ def full_list(job: DupeJob) -> tuple[str, list[tuple[str, str]]]:
     lines = [f"📋 Duplikate {start + 1}–{min(start + PAGE, len(job.items))} von {len(job.items)}"
              + (f" (Seite {job.page + 1}/{pages})" if pages > 1 else "")]
     for i, d in enumerate(job.items[start:start + PAGE], start + 1):
-        mark = "" if d.sure else f" ❓ nur {d.similarity:.0f} % gleich"
+        mark = "" if d.sure else f" ❓ {d.why}"
         lines.append(f"\n{i}. {d.name}{mark}")
         lines.append(f"   🗑 {d.drop.label}\n      {_short(d.drop.file)}")
         lines.append(f"   ✅ {d.keep.label}\n      {_short(d.keep.file)}")
@@ -273,7 +415,7 @@ def one(job: DupeJob) -> tuple[str, list[tuple[str, str]]]:
     d = job.items[job.pos]
     head = f"🧬 {job.pos + 1}/{len(job.items)}: {d.name}"
     if not d.sure:
-        head += f"\n❓ Nur {d.similarity:.0f} % gleiche Laufzeit – vielleicht eine andere Fassung."
+        head += f"\n❓ {d.why}."
     text = f"{head}\n🗑 Weg: {d.drop.label}\n✅ Bleibt: {d.keep.label}"
     return text, [("🗑 Schlechtere löschen", "del"), ("➡️ Beide behalten", "skip"), ("⏹ Stopp", "stop")]
 

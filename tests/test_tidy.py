@@ -4,8 +4,7 @@ import re
 
 import pytest
 
-from arrbot.core import dupes, tidy
-from arrbot.core.servers import Contents
+from arrbot.core import tidy
 from arrbot.core.state import utcnow
 
 from .webworld import ADMIN, LENA, Web
@@ -86,44 +85,6 @@ def test_delete_shows_everything_first_and_checks_again(go):
         assert sorted(w.world.deleted) == [("radarr", "Nachtfähre"), ("sonarr", "Winterhafen")]
 
     go(t)
-
-
-def test_duplicates_in_plex(go):
-    async def t(w):
-        r = await w.admin.get("/aufraeumen?liste=doppelt")
-        ident = re.search(r'name="id" value="(Plex:[^"]+)"', r.text)[1]
-        assert "Bleibt: 1080p" in r.text and "Weg: 720p" in r.text
-        await w.admin.post("/aufraeumen/loeschen", {"liste": "doppelt", "id": ident})
-        assert w.world.deleted == [("plex", ident.rsplit(":", 1)[1])] and w.world.on_server["movie"][16]["copies"] == 1
-        assert ("radarr", {"name": "RescanMovie", "movieIds": [w.world.ids["Sand im Getriebe"]]}) in w.world.commands
-        await w.admin.post("/aufraeumen/loeschen", {"liste": "doppelt", "id": ident})
-        assert len(w.world.deleted) == 1  # the last one is never deleted
-
-    go(t)
-
-
-def meta(*files):
-    return {"type": "movie", "ratingKey": "x", "title": "Zwei", "Guid": [{"id": "tmdb://7"}], "Media": [
-        {"id": f"v{i}", "videoResolution": res, "duration": 6_000_000, "bitrate": 5000, "Part": [{"file": f, "size": 5}]} for i, (f, res) in enumerate(files)]}
-
-
-def test_jellyfin_never_takes_the_good_file_along():
-    prefs = dupes.load_prefs(None)
-    find = lambda *f: tidy.copies(Contents(metas={"Jellyfin": [meta(*f)]}), prefs)  # noqa: E731
-    assert "selben Ordner" in find(("/m/Zwei/a.mkv", "1080"), ("/m/Zwei/b.mkv", "720"))[0].locked
-    assert "selben Ordner" in find(("/m/Zwei/gut/a.mkv", "1080"), ("/m/Zwei/b.mkv", "720"))[0].locked
-    assert find(("/m/Zwei/a.mkv", "1080"), ("/m/Zwei alt/b.mkv", "720"))[0].locked == ""
-    assert find(("/m/Zwei/a.mkv", "1080"), ("/m/Zwei/a.mkv", "1080")) == []  # one file in two libraries is no duplicate
-
-
-def test_jellyfin_duplicate_page(go):
-    async def t(w):
-        assert "Jellyfin würde beide löschen" in (await w.admin.get("/aufraeumen?liste=doppelt")).text
-        ident = "Jellyfin:m16:m16-1"
-        await w.admin.post("/aufraeumen/loeschen", {"liste": "doppelt", "id": ident})
-        assert not w.world.deleted
-
-    go(t, plex=False, **JELLY)
 
 
 def test_rules(go):

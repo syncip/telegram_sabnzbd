@@ -145,3 +145,8 @@ dialog.wide{width:min(680px,calc(100vw - 32px))}ul.lang{margin:0;padding:0 0 0 2
 a.name{color:var(--ink);font-weight:600;text-decoration:none}a.name:hover{color:var(--blue);text-decoration:underline}
 .verb .grow{flex-basis:220px}.verb .stand{flex:1 1 240px}.test:empty,#ergebnis:empty{display:none}.pruefung{min-height:28px}.pruefung.htmx-request .test{opacity:.45}
 label.f{grid-template-columns:minmax(0,1fr)}
+.felder{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}.felder select{width:100%}
+.ver{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 20px;align-items:center;padding-top:14px;border-top:1px solid var(--row)}.ver .datei{overflow-wrap:anywhere}.ver.weg>div:first-child strong{text-decoration:line-through}
+.ver.weg .pick input:checked+span{background:#A8380F;border-color:#A8380F}.leiste.frei{border-radius:4px}
+@media (max-width:760px){.ver{grid-template-columns:1fr}.leiste{flex-wrap:wrap}}
+body:has(.leiste:not([hidden])) #hinweis{bottom:92px}

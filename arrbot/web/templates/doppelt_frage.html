@@ -1,0 +1,5 @@
+<form class="stack" hx-post="/aufraeumen/doppelt/loeschen" hx-target="#hinweis" hx-disabled-elt="find button.danger" data-zu><h2>{{ summe.n|num }} {{ 'Datei' if summe.n == 1 else 'Dateien' }} endgültig löschen?</h2><p>{{ summe.size|gb }} werden frei. Von jedem Titel bleibt mindestens eine Version.</p>
+{% for name, n in lost.items() %}<p>{{ name }} kennt bei {{ n }} {{ 'Titel' if n == 1 else 'Titeln' }} die Datei nicht, die bleibt. Damit nichts neu geladen wird, sucht {{ name }} sie danach nicht mehr.</p>{% endfor %}
+<input type="hidden" name="dateien" value="{% for g, gone in hits %}{% for k in gone %}{{ k }} {% endfor %}{% endfor %}">
+<ul class="lang">{% for g, gone in hits %}<li><strong>{{ g.name }}</strong>{% for v in g.versions %}<div class="small {% if v.key not in gone %}sub{% endif %}">{{ 'Weg' if v.key in gone else 'Bleibt' }}: {{ v.res_text }}, {{ v.sound }}, {{ v.size|gb }}</div>{% endfor %}</li>{% endfor %}</ul>
+<div class="row"><button class="danger">Endgültig löschen<span class="wait"> …</span></button><button type="button" data-do="zu">Abbrechen</button></div></form>

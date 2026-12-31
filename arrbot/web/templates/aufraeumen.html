@@ -1,6 +1,6 @@
 {% extends 'basis.html' %}{% block main %}
 <div class="head"><div><h1>Aufräumen</h1><p>Was weg kann. Gelöschtes lässt sich später neu wünschen.</p></div></div>
-<div id="liste" class="stack" style="gap:24px" hx-get="/aufraeumen?liste={{ what }}&tage={{ days }}" hx-trigger="neu from:body" hx-target="this">{% include 'aufraeumen_teil.html' %}</div>
+<div id="liste" class="stack" style="gap:24px" hx-get="/aufraeumen?liste={{ what }}{% if what != 'doppelt' %}&tage={{ days }}{% else %}" hx-include="#filter" hx-disinherit="hx-include{% endif %}" hx-trigger="neu from:body" hx-target="this">{% include 'aufraeumen_teil.html' %}</div>
 <section id="regeln" class="card" hx-get="/teil/regeln" hx-trigger="regeln from:body" hx-target="this">{% include 'aufraeumen_regeln.html' %}</section>
 <dialog id="frage" class="wide"><div id="frage_inhalt"></div></dialog>
 {% endblock %}

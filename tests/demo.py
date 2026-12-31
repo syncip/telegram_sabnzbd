@@ -48,6 +48,13 @@ def furnish(h, db, world):
         t = h.store.track("radarr", world.ids[title], title, uid)
         t.tries, t.next_try = tries, (utcnow() + timedelta(minutes=minutes)).isoformat()
         db.event(t.key, "3 Versionen gefunden, keine passt: nur Englisch")
+    world.twice(16, {"res": 2160, "langs": ["German"], "gb": 41, "min": 118, "rate": 48000, "codec": "hevc", "file": "/data/4k/Sand im Getriebe (2018)/Sand.im.Getriebe.2018.German.2160p.UHD.BluRay.mkv"},
+                {"res": 1080, "langs": ["German", "English"], "gb": 9.4, "min": 118, "rate": 11000, "file": "/data/movies/Sand im Getriebe (2018)/Sand.im.Getriebe.2018.German.DL.1080p.BluRay.mkv"},
+                {"res": 720, "langs": ["German"], "gb": 3.8, "min": 118, "rate": 4300, "file": "/data/movies/Sand im Getriebe (2018)/Sand.im.Getriebe.2018.German.720p.WEB.mkv"}, arr=1)
+    world.twice(11, {"res": 2160, "langs": ["English"], "gb": 52, "min": 131, "rate": 55000, "codec": "hevc", "file": "/data/movies/Salz und Eisen (2025)/Salz.und.Eisen.2025.2160p.WEB.mkv"},
+                {"res": 1080, "langs": ["German", "English"], "gb": 8, "min": 131, "rate": 8400, "file": "/data/movies/Salz und Eisen (2025)/Salz.und.Eisen.2025.German.DL.1080p.WEB.mkv"}, arr=1)
+    world.twice(13, {"res": 1080, "langs": ["German"], "gb": 14.2, "min": 124, "rate": 15000, "file": "/data/movies/Nachtfähre (2021)/Nachtfaehre.2021.German.1080p.BluRay.mkv"},
+                {"res": 1080, "langs": ["German", "English"], "gb": 12, "min": 147, "rate": 11600, "file": "/data/movies/Nachtfähre (2021)/Nachtfaehre.2021.Extended.German.DL.1080p.BluRay.mkv"}, arr=0)
     m = world.movies[world.ids["Nordlicht"]]
     h.store.track("radarr", m["id"], "Nordlicht", 2)
     world.start("radarr", m, "Nordlicht.2024.German.DL.1080p.WEB", size=9.2)

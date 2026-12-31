@@ -350,12 +350,14 @@ def build_admin_specs() -> list[ToolSpec]:
             "Doppelte Filme/Folgen in Plex finden (Inhalt: gleicher Titel/gleiche Folge und ähnliche Laufzeit) und "
             "die schlechtere Version löschen – erst Liste mit Bestätigung. action scan (Standard) oder settings: "
             "similarity (Prozent gleiche Laufzeit, Standard 97), languages (Reihenfolge, z. B. [\"de\",\"en\"]), "
-            "resolutions (Text, z. B. \"1080p vor 4K\"), language_first (Sprache wichtiger als Auflösung). "
+            "resolutions (Text, z. B. \"1080p vor 4K\"), language_first (Sprache wichtiger als Auflösung), multi (mehrere Tonspuren bevorzugen, \"deutsch + multi\"), "
+            "small (sonst kleinere Datei), per_resolution (je Auflösung eine behalten). "
             "action list: nur anzeigen (\"zeig mir die Duplikate\") – ganze Liste mit Dateien, löschen nur per Button.",
             obj({"action": {"type": "string", "enum": ["scan", "list", "settings"]},
                  "kind": {"type": "string", "enum": ["movie", "series", "all"]},
                  "similarity": {"type": "number"}, "languages": {"type": "array", "items": {"type": "string"}},
-                 "resolutions": {"type": "string"}, "language_first": {"type": "boolean"}}),
+                 "resolutions": {"type": "string"}, "language_first": {"type": "boolean"}, "multi": {"type": "boolean"},
+                 "small": {"type": "boolean"}, "per_resolution": {"type": "boolean"}}),
         ),
         ToolSpec(
             "admin_storage",

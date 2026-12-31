@@ -106,6 +106,7 @@ class Overview:
         self._cache: dict[str, tuple[float, Any]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self.shown: dict[str, list[dict]] = {}  # lists somebody may pick from next (versions, books), newest last
+        self.deleting: dict[str, int] | None = None  # duplicates being deleted: {"n": done, "of": all}
         self.errors: dict[str, str] = {}  # service -> why it does not answer
 
     def forget(self) -> None:

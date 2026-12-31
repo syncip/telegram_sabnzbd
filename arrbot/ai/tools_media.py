@@ -94,7 +94,8 @@ class MediaTools:
 
     async def _t_admin_duplicates(self, chat_id: int, action: str = "scan", kind: str = "all",
                                   similarity: float | None = None, languages: list[str] | None = None,
-                                  resolutions: str | None = None, language_first: bool | None = None) -> Final:
+                                  resolutions: str | None = None, language_first: bool | None = None, multi: bool | None = None,
+                                  small: bool | None = None, per_resolution: bool | None = None) -> Final:
         prefs = self._dupe_prefs()
         changed = False
         if similarity is not None:
@@ -106,9 +107,10 @@ class MediaTools:
         if resolutions:
             prefs["resolutions"] = dupes.parse_resolutions(resolutions)
             changed = True
-        if language_first is not None:
-            prefs["language_first"] = bool(language_first)
-            changed = True
+        for key, on in (("language_first", language_first), ("multi", multi), ("small", small), ("per_resolution", per_resolution)):
+            if on is not None:
+                prefs[key] = bool(on)
+                changed = True
         if changed and self.cleanup is not None:
             self.cleanup.set_setting("dupes", json.dumps(prefs))
         if action == "settings":

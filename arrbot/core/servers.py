@@ -129,14 +129,16 @@ class Servers:
         shows: dict[str, Shown] = {}
         for s in await self.plex.sections(acc):
             if s.get("type") == "movie":
-                metas += await self.plex.section_items(acc, s["key"])
+                metas += [m | {"_library": s.get("title")} for m in await self.plex.section_items(acc, s["key"])]
             elif s.get("type") == "show":
                 for m in await self.plex.section_items(acc, s["key"]):
                     if tvdb := plex._ids(m)[1]:
                         shows[str(m.get("ratingKey"))] = self._title(out, "Plex", "series", tvdb, m.get("title") or "?", m.get("year"))
-                metas += await self.plex.section_items(acc, s["key"], episodes=True)
+                metas += [m | {"_library": s.get("title")} for m in await self.plex.section_items(acc, s["key"], episodes=True)]
         out.metas["Plex"] = metas = await self._audio(acc, metas, out)
         for m in metas:
+            if show := shows.get(str(m.get("grandparentRatingKey"))):
+                m["_show"] = show.ext  # the same show in two libraries is one show
             files = [self._plex_file(x) for x in m.get("Media") or []]
             if m.get("type") == "episode":
                 show = shows.get(str(m.get("grandparentRatingKey")))
@@ -202,7 +204,7 @@ class Servers:
                 audio = [v.get("Language") or "" for v in streams if v.get("Type") == "Audio"]
                 path, res = s.get("Path") or "", height(video)
                 files.append(File(res, names(audio) if audio else None, path))
-                media.append({"id": s.get("Id"), "videoResolution": str(res or ""), "bitrate": int(s.get("Bitrate") or 0) // 1000,
+                media.append({"id": s.get("Id"), "videoCodec": video.get("Codec") or "", "videoResolution": str(res or ""), "bitrate": int(s.get("Bitrate") or 0) // 1000,
                               "duration": int(s.get("RunTimeTicks") or x.get("RunTimeTicks") or 0) // 10_000,
                               "Part": [{"file": path, "size": s.get("Size") or 0,
                                         "Stream": [{"streamType": 2, "languageCode": a} for a in audio]}]})
@@ -212,7 +214,7 @@ class Servers:
                 if x.get("IndexNumber") is None:
                     continue
                 meta |= {"type": "episode", "grandparentRatingKey": x.get("SeriesId"), "parentIndex": x.get("ParentIndexNumber"),
-                         "grandparentTitle": show.title if show else x.get("SeriesName") or "?", "index": x["IndexNumber"]}
+                         "grandparentTitle": show.title if show else x.get("SeriesName") or "?", "index": x["IndexNumber"], "_show": show.ext if show else None}
                 if show:
                     show.episodes.setdefault((int(x.get("ParentIndexNumber") or 0), int(x["IndexNumber"])), []).extend(files)
             else:
