@@ -7,8 +7,9 @@
 {% if quota %}{% for q in quota %}<div class="tight"><div class="row between"><span>{{ q.label }}</span><strong class="num">{{ q.used|num }} von {{ q.limit|num }}</strong></div>{{ bar(q.pct, 'thin full' if q.full else 'thin') }}</div>{% endfor %}
 {% else %}<p class="sub">Du hast keine Grenze.</p>{% endif %}</div>
 {% endmacro %}
-{% macro resolutions(res, cap, all) %}
-<fieldset><legend>Qualität</legend><div class="pick">{% for r in all %}<label><input type="radio" name="res" value="{{ r }}" {% if r == res %}checked{% endif %} {% if cap and r > cap %}disabled{% endif %}><span>{{ res_label(r) }}{% if cap and r > cap %}, für dich gesperrt{% endif %}</span></label>{% endfor %}</div></fieldset>
+{% macro resolutions(res, cap, all, low, floors) %}
+<fieldset><legend>Qualität, am liebsten</legend><div class="pick">{% for r in all %}<label><input type="radio" name="res" value="{{ r }}" {% if r == res %}checked{% endif %} {% if cap and r > cap %}disabled{% endif %}><span>{{ res_label(r) }}{% if cap and r > cap %}, für dich gesperrt{% endif %}</span></label>{% endfor %}</div></fieldset>
+<fieldset><legend>Mindestens</legend><div class="pick">{% for r in floors %}<label {% if r > res %}hidden{% endif %}><input type="radio" name="ab" value="{{ r }}" {% if r == low %}checked{% endif %} {% if r > res %}disabled{% endif %}><span>{{ res_label(r) }}</span></label>{% endfor %}</div><p class="sub small" style="margin-top:8px">Gibt es die gewünschte Qualität nicht, wird die beste ab hier geladen und später ersetzt, sobald eine bessere auftaucht.</p></fieldset>
 {% endmacro %}
 {% macro sound_select(sound, sounds) %}
 <label class="f">Ton<select name="ton">{% for k, v in sounds.items() %}<option value="{{ k }}" {% if k == sound %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>

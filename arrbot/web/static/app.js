@@ -105,3 +105,16 @@ document.addEventListener("htmx:afterSwap", (e) => {
   e.detail.target.querySelectorAll("[data-summe]").forEach(sum);
   kept = [];
 });
+// what somebody is typing right now is not swept away by a list that refreshes itself
+document.addEventListener("htmx:beforeSwap", (e) => {
+  const a = document.activeElement, t = e.detail.target;
+  if (a && a.tagName === "INPUT" && a.closest("[data-los]") && t !== a && t.contains(a) && a.value !== a.defaultValue) e.detail.shouldSwap = false;
+});
+document.addEventListener("htmx:beforeRequest", (e) => { if (e.target.matches("[data-los]")) document.activeElement.blur(); });
+// at least this quality: never more than what is wanted at best
+document.addEventListener("change", (e) => {
+  if (e.target.name !== "res" || !e.target.form) return;
+  const all = [...e.target.form.querySelectorAll("input[name=ab]")], best = Number(e.target.value);
+  all.forEach((x) => { x.disabled = Number(x.value) > best; x.closest("label").hidden = x.disabled; });
+  if (all.some((x) => x.checked && x.disabled)) all.filter((x) => !x.disabled).pop().checked = true;
+});

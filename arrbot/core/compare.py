@@ -18,6 +18,7 @@ from . import german, manage
 from .autopilot import BROKEN, MAX_GB, Autopilot, drop, reasons, stuck
 from .db import Database
 from .profilepick import NEED, sound_of
+from .qprofiles import floor
 from .servers import Contents, File, Servers, Shown
 from .state import utcnow
 
@@ -115,7 +116,7 @@ def want_of(profile: dict) -> Want:
     if profile.get("upgradeAllowed", True) and profile.get("cutoff") is not None:
         res = min((r for i, r in allowed if i == profile["cutoff"] and r), default=res)
     text = ", ".join(x for x in ({2160: "4K"}.get(res, f"{res}p") if res else "", german.langs_de(langs) if langs else "") if x)
-    return Want(langs, res, max(sizes, default=0), text or "egal", min(sizes, default=0))
+    return Want(langs, res, max(sizes, default=0), text or "egal", floor(profile) or min(sizes, default=0))
 
 
 def file_res(f: dict | None) -> int:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any, Iterator
@@ -467,7 +468,12 @@ async def loads_data(c: Ctx) -> dict:
     done = [f for f in reversed(c.hub.store.state.finished) if c.admin or c.uid in f["chat_ids"]][:15]
     return {"active": active, "waiting": waiting, "stuck": [i for i in items if i.state == downloads.PROBLEM], "done": done, "queue": queue,
             "left": left, "eta": eta, "snap": snap, "ago": c.view.ago, "names": lambda o: names(c, o), "problem": downloads.problem_text,
-            "seen": c.hub.arrival.result, "limit": round((queue.limit_kbps if queue else 0) / 1024)}
+            "seen": c.hub.arrival.result, "limit": speed((queue.limit_kbps if queue else 0) / 1024)}
+
+
+def speed(mb: float) -> str:
+    """12.0 -> "12", 2.5 -> "2,5", 0 -> ""."""
+    return f"{mb:.1f}".removesuffix(".0").replace(".", ",") if mb else ""
 
 
 @router.post("/downloads/pause")
@@ -481,11 +487,13 @@ async def sab_pause(c: Ctx = Depends(admin)) -> Response:
 
 @router.post("/downloads/tempo")
 async def sab_speed(c: Ctx = Depends(admin)) -> Response:
-    raw = str((await c.form()).get("mb") or "0")
-    mb = int(raw) if raw.isdigit() and int(raw) <= 10000 else 0
+    raw = str((await c.form()).get("mb") or "0").strip().lower().removesuffix("mb/s").strip().replace(",", ".")
+    if not re.fullmatch(r"\d{1,5}(\.\d{1,3})?", raw) or 0 < float(raw) < 0.1:
+        raise ArrError("Bitte eine Zahl in MB/s eintragen, zum Beispiel 12 oder 2,5. Leer oder 0 heißt ohne Limit.")
+    mb = float(raw)
     await need_sab(c).limit(mb)
     c.view.forget()
-    return c.note(f"Tempolimit: {mb} MB/s." if mb else "Kein Tempolimit mehr.", refresh="neu")
+    return c.note(f"Tempolimit: {speed(mb)} MB/s." if mb else "Kein Tempolimit mehr.", refresh="neu")
 
 
 @router.post("/downloads/{nzo}/zuerst")

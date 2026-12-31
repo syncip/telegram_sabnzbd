@@ -82,6 +82,7 @@ class FakeWorld:
         self.slots: list[dict] = []
         self.sab_history: list[dict] = []
         self.sab_paused = False
+        self.speed_limits: list[str] = []
         self.history = {"radarr": [], "sonarr": []}
         self.queue = {"radarr": [], "sonarr": [], "chaptarr": []}
         self.releases: dict[tuple[str, int], list[dict]] = {}
@@ -589,9 +590,13 @@ class FakeWorld:
         if mode in ("pause", "resume"):
             self.sab_paused = mode == "pause"
             return {"status": True}
+        if form.get("name") == "speedlimit":
+            self.speed_limits.append(form["value"])
+            return {"status": True}
         if mode == "version":
             return {"version": "4.5"}
-        return {"queue": {"paused": self.sab_paused, "slots": self.slots, "kbpersec": "43000" if self.slots else "0"}}
+        return {"queue": {"paused": self.sab_paused, "slots": self.slots, "kbpersec": "43000" if self.slots else "0",
+                          "speedlimit_abs": str(int((self.speed_limits or ["0"])[-1].rstrip("K")) * 1024)}}
 
     def _indexer(self, host, method, path, q, body, req):
         ix = self.ix[host]

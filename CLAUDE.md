@@ -40,16 +40,19 @@ JSON stores plus `data/profiles.db` (as before) and `data/zentrale.db` (`core/db
 | App, login check, CSRF, `Ctx` (`page`, `html`, `note`, `form`), `NAV`, `Site` (outlives the hub) | `web/server.py` |
 | Login, invitations, own account, linking Plex/Jellyfin | `web/account.py`, `core/accounts.py` |
 | Overview, wishes, library, title page, downloads, calendar, posters | `web/pages.py`, view data `core/overview.py` |
-| New wish (AI fills the fields) | `web/neu.py`, `ai/understand.py`, `core/qprofiles.py` |
+| Wishes: many at once (search, delete), check "still open?" (seasons asked for: `Store.seasons_asked`) | `web/wuensche.py`, `core/wishcheck.py` |
+| New wish (AI fills the fields); best + lowest quality (`floor`: stands in the profile's name, the autopilot reads it there) | `web/neu.py`, `ai/understand.py`, `core/profilepick.py`, `core/qprofiles.py` |
 | Users, settings, connection tests | `web/admin.py`, `web/probe.py`, `core/settings.py` |
 | Indexers, limits, reserve, direct search; counting proxy | `web/indexer.py`, `core/indexers.py`; `web/zaehler.py` |
 | Comparison with Plex/Jellyfin, swapping files | `web/abgleich.py`, `core/compare.py`, `core/servers.py` |
+| After an import: to be seen in Plex/Jellyfin? else read that one folder; learned folder pairs | `core/arrival.py`, `Hub.on_imported`, `Hub.read_folder` |
+| Duplicates: finding, wish for all, choosing, deleting | `core/dupes.py`, `web/doppelt.py`, `core/tidy.py` |
 | Tidying up: lists, protection (`lock`), duplicates, rule sentences | `web/aufraeumen.py`, `core/tidy.py`, `core/cleanup.py`, `Hub.locked`, `Hub.cleanup_apply` |
 | Messages and their buttons on the page | `web/front.py` |
 
 - A new page: route module with `router`, register it in `server.py` (`for part in …`), `NAV`, templates, `ADMIN_PAGES` in `tests/test_web.py`.
 - htmx: `body` sets `hx-target="#hinweis"`. Everything that refreshes itself needs `hx-target="this"`. `Ctx.note(…, refresh="neu")`
-  fires `neu` on `body`.
+  fires `neu` on `body`. Ticks in `#liste` survive a refresh; `data-los` on a form keeps half-typed input (`static/app.js`).
 - A new setting: `Field` in `core/settings.py` (`more=True` = folded away), read it in `config.load_config`, add it to `docker-compose.yml`;
   `tests/test_settings.py` checks that all three agree. Services: test in `web/probe.py`, runs while typing and before saving.
 - The first account is the admin: its id is `admin_id` in `data/zentrale.db`. Telegram is connected by a link (`Site.telegram_code`,

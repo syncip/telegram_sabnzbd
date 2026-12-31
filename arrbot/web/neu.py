@@ -17,6 +17,7 @@ from ..ai.llm import LLMError
 from ..ai.tooltypes import Flow, Offer, View, _movie_cand, _series_cand
 from ..ai.understand import BOOK, COLLECTION, IDEA, MOVIE, SERIES, Ask
 from ..core import books, profilepick
+from ..core.overview import res_label
 from ..core.state import utcnow
 from ..sources.arr import ArrError
 from ..sources.tmdb import TmdbError
@@ -29,7 +30,7 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_TEXT = 200
-RESOLUTIONS = (720, 1080, 2160)
+RESOLUTIONS, FLOORS = profilepick.BEST, profilepick.FLOORS
 # GB per minute when the library says nothing yet
 GB_PER_MIN = {720: 0.03, 1080: 0.075, 2160: 0.22}
 KINDS = {MOVIE: "Film", SERIES: "Serie", COLLECTION: "Filmreihe", BOOK: "Buch"}
@@ -179,8 +180,8 @@ async def load(c: Ctx, kind: str, ext_id: int) -> Hit:
 
 
 @router.get("/neu/karte/{kind}/{ext_id}")
-async def show_card(kind: str, ext_id: int, c: Ctx = Depends(ctx), res: int = 0, ton: str = "", staffeln: str = "") -> Response:
-    a = Ask("", kind, res=res, sound=ton, seasons=[int(x) for x in staffeln.split(",") if x.isdigit()][:60])
+async def show_card(kind: str, ext_id: int, c: Ctx = Depends(ctx), res: int = 0, ab: int = 0, ton: str = "", staffeln: str = "") -> Response:
+    a = Ask("", kind, res=res, floor=ab, sound=ton, seasons=[int(x) for x in staffeln.split(",") if x.isdigit()][:60])
     out = await card(c, await load(c, kind, ext_id), a, [])
     return out if c.hx else c.page("neu_seite.html", "wuensche", "Neuer Wunsch", inner=out.body.decode(), quota=quota(c, c.uid))
 
@@ -232,8 +233,7 @@ async def card(c: Ctx, h: Hit, a: Ask, others: list[Hit]) -> Response:
     """The result with its fields, filled with what was already said in the search field."""
     res, sound = await profilepick.default(c.tools, h.kind, c.uid)
     cap = c.tools.max_quality(c.uid)
-    if a.res and (not cap or a.res <= cap):
-        res = a.res
+    res, low = levels(c, a, res, cap)
     if a.sound:
         sound = a.sound
     seasons = await seasons_of(c, h) if h.kind == SERIES else []
@@ -244,8 +244,8 @@ async def card(c: Ctx, h: Hit, a: Ask, others: list[Hit]) -> Response:
     sounds = dict(profilepick.SOUNDS)
     if sound == profilepick.ANY:
         sounds = {profilepick.ANY: "wie im Standardprofil", **sounds}
-    pick = Pick(h, res=res, sound=sound, scope="some" if chosen else "all", seasons=chosen)
-    return c.html("neu_karte.html", h=h, seasons=seasons, pick=pick, sounds=sounds, resolutions=RESOLUTIONS, cap=cap, others=others, quota=quota(c, c.uid),
+    pick = Pick(h, res=res, sound=sound, floor=low, scope="some" if chosen else "all", seasons=chosen)
+    return c.html("neu_karte.html", h=h, seasons=seasons, pick=pick, sounds=sounds, resolutions=RESOLUTIONS, floors=FLOORS, cap=cap, others=others, quota=quota(c, c.uid),
                   too_high=bool(a.res and cap and a.res > cap), kinds=KINDS, s=await summary(c, pick, seasons),
                   only=None if h.lib_id else c.hub.compare.row(f"{h.kind}:{h.ext_id}"), servers=" und ".join(c.hub.servers.names))
 
@@ -257,6 +257,25 @@ class Pick:
     sound: str
     scope: str = "all"  # all | some | future
     seasons: list[int] = field(default_factory=list)
+    floor: int = 480  # at least this
+
+
+def levels(c: Ctx, a: Ask, res: int, cap: int) -> tuple[int, int]:
+    """(at best, at least): what was typed, else the standard and what this person chose last time."""
+    want = a.res or max(a.floor, res)
+    if want in RESOLUTIONS and (not cap or want <= cap):
+        res = want
+    return res, min(a.floor or usual_floor(c), res)
+
+
+def usual_floor(c: Ctx) -> int:
+    got = c.hub.db.get(f"floor:{c.uid}")
+    return got if got in FLOORS else FLOORS[0]
+
+
+def read_floor(c: Ctx, f: Any, res: int) -> int:
+    raw = str(f.get("ab") or "")
+    return min(int(raw) if raw.isdigit() and int(raw) in FLOORS else usual_floor(c), res) or FLOORS[0]
 
 
 async def read_pick(c: Ctx) -> tuple[Pick, list[Season]]:
@@ -272,7 +291,8 @@ async def read_pick(c: Ctx) -> tuple[Pick, list[Season]]:
     scope = str(f.get("umfang") or "all")
     if h.lib_id and kind == SERIES:
         scope = "some"
-    return Pick(h, res, str(f.get("ton") or ""), scope if scope in ("all", "some", "future") else "all", chosen), seasons
+    return Pick(h, res, str(f.get("ton") or ""), scope if scope in ("all", "some", "future") else "all", chosen,
+                read_floor(c, f, res)), seasons
 
 
 @dataclass
@@ -321,19 +341,19 @@ async def summary(c: Ctx, p: Pick, seasons: list[Season]) -> Summary:
             return s
     else:
         try:
-            choice = await profilepick.choose(c.tools, h.kind, c.uid, p.res, p.sound)
+            choice = await profilepick.choose(c.tools, h.kind, c.uid, p.res, p.sound, p.floor)
         except ArrError as e:
             s.error = str(e)
             return s
         res = p.res
-        s.quality = "4K" if res == 2160 else f"{res}p"
+        s.quality = f"nur {res_label(res)}" if p.floor == res else f"am liebsten {res_label(res)}, mindestens {res_label(p.floor)}"
         s.profile, s.creates = f"„{choice.name}“", choice.wish is not None
     counts = await counts_for(c, p, wanted)
     s.over = front.plain(c.users.title_limit(c.uid, **counts) or "") if c.users else ""
     if s.over and h.kind == SERIES and len(wanted) > 1:
         nums = [x.n for x in wanted if not x.there]
         for n in range(len(nums) - 1, 0, -1):
-            some = Pick(h, p.res, p.sound, "some", nums[:n])
+            some = Pick(h, p.res, p.sound, "some", nums[:n], p.floor)
             if not c.users.title_limit(c.uid, **await counts_for(c, some, [x for x in wanted if x.n in some.seasons])):
                 s.first = some.seasons
                 break
@@ -390,6 +410,12 @@ async def size_text(c: Ctx, h: Hit, res: int, wanted: list[Season]) -> str:
     return f"etwa {gb / 1024:.1f} TB".replace(".", ",") if gb >= 1024 else f"etwa {max(1, round(gb))} GB"
 
 
+def keep_floor(c: Ctx, f: Any) -> None:
+    """Chosen by hand: preselected next time."""
+    if str(f.get("ab") or "").isdigit() and int(str(f["ab"])) in FLOORS:
+        c.hub.db.set(f"floor:{c.uid}", int(str(f["ab"])))
+
+
 @router.post("/neu/stand")
 async def state(c: Ctx = Depends(ctx)) -> Response:
     """The summary beside the fields, after every change."""
@@ -403,6 +429,7 @@ async def wish(c: Ctx = Depends(ctx)) -> Response:
     s = await summary(c, p, seasons)
     if s.there or s.error or s.over:
         raise ArrError(s.there or s.error or s.over)
+    keep_floor(c, await c.form())
     return done(c, *await add(c, p), back=str((await c.form()).get("zurueck") or ""))
 
 
@@ -414,7 +441,7 @@ async def add(c: Ctx, p: Pick) -> tuple[str, bool, str]:
             text = (await c.tools._search_existing(c.uid, h.kind, h.lib_id, p.seasons if h.kind == SERIES else None)).text
             c.view.forget()
             return text, True, f"/titel/{h.kind}/{h.lib_id}"
-        choice = await profilepick.choose(c.tools, h.kind, c.uid, p.res, p.sound)
+        choice = await profilepick.choose(c.tools, h.kind, c.uid, p.res, p.sound, p.floor)
         flow = Flow(uuid.uuid4().hex[:10], c.uid, cand(h), None if p.scope == "some" else p.scope, p.seasons if p.scope == "some" else None)
         counts = {"filme": 1} if h.kind == MOVIE else await c.tools._series_counts(flow)
         await c.tools._check_title_limit(c.uid, **counts)  # before a profile is created
@@ -454,13 +481,12 @@ async def collection_form(c: Ctx, a: Ask) -> Response | None:
              for x in coll["parts"]]
     res, sound = await profilepick.default(c.tools, MOVIE, c.uid)
     cap = c.tools.max_quality(c.uid)
-    if a.res and (not cap or a.res <= cap):
-        res = a.res
+    res, low = levels(c, a, res, cap)
     sounds = dict(profilepick.SOUNDS)
     if sound == profilepick.ANY:
         sounds = {profilepick.ANY: "wie im Standardprofil", **sounds}
     missing = [x["id"] for x in parts if not x["there"]]
-    return c.html("neu_reihe.html", name=coll["name"], parts=parts, res=res, sound=a.sound or sound, sounds=sounds, resolutions=RESOLUTIONS, cap=cap,
+    return c.html("neu_reihe.html", name=coll["name"], parts=parts, res=res, low=low, floors=FLOORS, sound=a.sound or sound, sounds=sounds, resolutions=RESOLUTIONS, cap=cap,
                   missing=missing, over=front.plain(c.users.title_limit(c.uid, filme=len(missing)) or "") if missing else "")
 
 
@@ -472,6 +498,7 @@ async def collection_add(c: Ctx = Depends(ctx)) -> Response:
         raise ArrError("Wähle mindestens einen Teil aus.")
     if over := c.users.title_limit(c.uid, filme=len(ids)):
         raise ArrError(over)
+    keep_floor(c, f)
     res = int(str(f.get("res") or 0)) if str(f.get("res") or "").isdigit() else 0
     lines, good = [], 0
     for i in ids:
@@ -479,7 +506,7 @@ async def collection_add(c: Ctx = Depends(ctx)) -> Response:
         if h.item.get("hasFile"):
             continue
         try:
-            text, ok, _ = await add(c, Pick(h, res, str(f.get("ton") or "")))
+            text, ok, _ = await add(c, Pick(h, res, str(f.get("ton") or ""), floor=read_floor(c, f, res)))
         except ArrError as e:
             text, ok = str(e), False
         good += ok

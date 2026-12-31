@@ -1,6 +1,6 @@
 {% extends 'basis.html' %}{% block main %}
 <p class="small"><a href="/wuensche">Zu den Wünschen</a></p>
-<div class="head"><div><h1>Wünsche prüfen</h1><p>Jeder offene Wunsch gegen das, was in Plex, Jellyfin, Radarr, Sonarr und Chaptarr schon da ist. Bessere Qualität als gewünscht zählt als erfüllt.</p></div><button type="button" class="main" hx-post="/wuensche/pruefung" hx-disabled-elt="this">Neu prüfen</button></div>
+<div class="head"><div><h1>Wünsche prüfen</h1><p>Was davon schon da ist und was offen bleiben muss. Bessere Qualität zählt als erfüllt.</p></div><button type="button" class="main" hx-post="/wuensche/pruefung" hx-disabled-elt="this">Neu prüfen</button></div>
 <div id="liste" class="stack" style="gap:24px" hx-get="/teil/pruefung" hx-trigger="neu from:body" hx-target="this">{% include 'pruefung_teil.html' %}</div>
 {% if ctx.admin %}<form class="card" hx-post="/wuensche/pruefung-schalter" hx-trigger="change"><label class="c"><input type="checkbox" name="auto" {% if auto %}checked{% endif %}>Erfüllte Wünsche von allein schließen</label><p class="sub small">Geprüft wird zweimal am Tag. Von allein geschlossen wird nur, was eindeutig da ist. Schließen beendet nur die Suche, gelöscht wird nichts.</p></form>{% endif %}
 {% endblock %}

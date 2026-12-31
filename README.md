@@ -38,9 +38,28 @@ Sonarr suchen, schaltet die **Zählstelle** ein: Deren Anfragen laufen dann übe
 
 ### Abgleich
 
-Täglich, nach jedem Import und auf Knopfdruck. Einzeln schaltbar: Bibliothek neu einlesen (an), fehlende Sprache suchen (an),
+Täglich, nach jedem Import und auf Knopfdruck. Einzeln schaltbar: Geladenes in Plex und Jellyfin eintragen (an), fehlende Sprache suchen (an),
 bessere Auflösung suchen (aus), Titel übernehmen, die nur auf dem Medienserver liegen (aus). Höchstens 3 Suchen am Tag, einstellbar.
-Eine vorhandene Datei wird erst ersetzt, wenn die neue geladen ist. Bücher werden nicht verglichen.
+Eine vorhandene Datei wird erst ersetzt, wenn die neue geladen ist. Bücher werden hier nicht verglichen.
+
+**Fertige Downloads:** Nach jedem Import schaut die Medienzentrale nach etwa einer Minute, ob die Datei in Plex und Jellyfin zu sehen ist.
+Fehlt sie, meldet sie dem Server genau diesen einen Ordner. Das geht auch, wenn Jellyfin seine Bibliotheken nicht laufend scannt.
+Erst wenn das zweimal nicht hilft, wird die Bibliothek einmal ganz eingelesen; danach bekommt der Admin eine Meldung. Heißen die Ordner
+im Medienserver anders als in Radarr und Sonarr, lernt sie das aus vorhandenen Titeln. Der Schalter dafür steht unter Abgleich.
+
+### Wünsche prüfen
+
+Unter *Wünsche → Wünsche prüfen* steht zu jedem offenen Wunsch, ob er schon erfüllt ist. Bessere Qualität als gewünscht zählt als erfüllt.
+Bei Serien zählen die Staffeln, die gewünscht wurden, sonst das, was Sonarr überwacht. Sucht Sonarr mehr als gewünscht (nur Staffel 1 war
+gewollt), lässt sich das mit einem Knopf auf die gewünschten Staffeln begrenzen. Schließen beendet nur die Suche, gelöscht wird nichts.
+Auf Wunsch schließt sie eindeutig erfüllte Wünsche von allein. Welche Staffeln gewünscht waren, wird ab Version 3.2 gemerkt, für ältere
+Wünsche gilt Sonarrs Überwachung.
+
+### Mindestqualität
+
+Beim Wunsch wählst du, was am liebsten und was mindestens geladen wird. Mit einer Untergrenze über 480p entsteht dafür ein Profil, die Grenze steht
+im Namen („1080p Deutsch, ab 720p“, „Nur 1080p Deutsch“). Daran hält sich auch der Autopilot. Im Suchfeld geht es auch als Satz: „Dune mindestens
+480p, besser bis 1080p“.
 
 ### Aufräumen
 
@@ -48,6 +67,10 @@ Vier Listen: von allen gesehen, lange nicht angeschaut, nie angeschaut, doppelt.
 verbunden haben; die Seite nennt, wer fehlt. Geschützt ist, was auf „Immer behalten“ steht, was jemand gerade schaut und was jemand
 anderes in den letzten 30 Tagen gewünscht hat. Vor dem Löschen erscheint die ganze Liste. Regeln gehen als Satz („Filme, die alle
 gesehen haben, nach 60 Tagen löschen“) und fragen vorher, solange du sie nicht ausdrücklich auf „Ohne Nachfrage“ stellst.
+**Doppeltes** zeigt alle Fassungen eines Titels nebeneinander: Auflösung, Ton, Größe, Laufzeit, Ordner. Du wählst je Titel oder mit einer Regel für
+alle, was bleibt (zum Beispiel 1080p, Deutsch und mehrsprachig). Verschiedene Schnittfassungen gelten nicht als doppelt, und die einzige
+deutsche Fassung wird nie zum Löschen vorgeschlagen.
+
 Doppeltes löscht Jellyfin nur, wenn die Dateien in verschiedenen Ordnern liegen, sonst wäre auch die gute weg.
 
 ## Telegram-Bot

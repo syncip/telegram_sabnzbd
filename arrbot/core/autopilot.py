@@ -2,7 +2,7 @@
 
 Radarr/Sonarr/Chaptarr search first. Loaded nothing (or a download failed)? Then, per wish:
   1. their own release list again, but less strict than the profile: a German release in a lower quality is
-     better than none. Never above the profile's resolution, never cinema recordings, never another language.
+     better than none. Never above the profile's resolution, never below a lower limit in its name (qprofiles.floor), never cinema recordings, never another language.
   2. the indexer directly (newznab.py) by id and all known titles; the NZB goes to SABnzbd in the category of
      Radarr/Sonarr/Chaptarr, which import it as usual.
   3. nothing: tell the requester once (with what was tried), try again later (RETRY), more and more rarely.
@@ -113,7 +113,7 @@ def size_ok(size: int, res: int, kind: str, parts: int = 1, max_gb: float | None
 
 
 def from_arr(r: dict, cap: int, kind: str, tried: list[str], parts: int = 1, max_gb: float | None = None,
-             german: bool = True) -> Pick | None:
+             german: bool = True, least: int = 0) -> Pick | None:
     """A release of Radarr/Sonarr as a Pick, or None if it must not be loaded without asking."""
     low, title = _texts(r), r.get("title") or ""
     if not _grabbable(r) or r["guid"] in tried or any(b in low for b in BAD_TEXT):
@@ -128,7 +128,7 @@ def from_arr(r: dict, cap: int, kind: str, tried: list[str], parts: int = 1, max
     if not (german and fits) and any(s in low for s in SOFT):
         return None  # refused for its language: that is the requester's decision
     pack = bool(r.get("fullSeason"))
-    if res > cap or not size_ok(r.get("size") or 0, res, kind, parts if pack else 1, max_gb):
+    if res > cap or res < least or not size_ok(r.get("size") or 0, res, kind, parts if pack else 1, max_gb):
         return None
     return Pick(title, res, fits, r.get("size") or 0, not r.get("rejected"), r.get("customFormatScore") or 0,
                 r.get("seasonNumber"), set(r.get("mappedEpisodeNumbers") or r.get("episodeNumbers") or ()), pack, raw=r)
@@ -291,10 +291,10 @@ class Autopilot:
                                   "Ich versuche es weiter.", "nothing")
 
     # ---- movies -------------------------------------------------------------------------------------
-    async def _wants(self, svc: Any, item: dict) -> tuple[int, bool]:
-        """(highest resolution, German?) from the title's quality profile."""
+    async def _wants(self, svc: Any, item: dict) -> tuple[int, bool, int]:
+        """(highest resolution, German?, nothing below this) from the title's quality profile."""
         prof = next((p for p in await svc.quality_profiles() if p.get("id") == item.get("qualityProfileId")), {})
-        return qprofiles.max_resolution(prof) or 1080, wants_german(prof)
+        return qprofiles.max_resolution(prof) or 1080, wants_german(prof), qprofiles.floor(prof)
 
     async def _names(self, kind: str, item: dict) -> tuple[list[str], list[str]]:
         """(titles to search for, all known titles to compare with); the German one first."""
@@ -330,20 +330,20 @@ class Autopilot:
         if movie.get("isAvailable") is False:  # not out yet: what is offered now is fake or filmed in the cinema
             when = min((x[:10] for x in (movie.get("digitalRelease"), movie.get("physicalRelease")) if x), default="")
             return Result("early", note=when)
-        (cap, german), limit = await self._wants(self.radarr, movie), self.max_gb(t)
+        (cap, german, low), limit = await self._wants(self.radarr, movie), self.max_gb(t)
         rels = await self._releases(t, self.radarr, "movie", movieId=t.arr_id)
-        picks = [p for r in rels if (p := from_arr(r, cap, "movie", t.tried, max_gb=limit, german=german))]
+        picks = [p for r in rels if (p := from_arr(r, cap, "movie", t.tried, max_gb=limit, german=german, least=low))]
         if not any(p.fits for p in picks):
-            picks += await self._direct_movie(t, movie, cap, limit, german)
+            picks += await self._direct_movie(t, movie, cap, limit, german, low)
         n = await self._load(t, picks, f"{movie.get('title')}.{movie.get('year') or ''}")
         if not n and t.key in self._limited:
             return Result("limit")
         return Result("grabbed", n) if n else Result("nothing", releases=rels, note=f"{len(rels)} Releases")
 
     def _nzb_pick(self, n: Nzb, cap: int, kind: str, tried: list[str], parts: int = 1,
-                  max_gb: float | None = None, german: bool = True) -> Pick | None:
+                  max_gb: float | None = None, german: bool = True, low: int = 0) -> Pick | None:
         res = newznab.resolution(n.title)
-        if (n.guid in tried or not newznab.lang_fits(n.title, german) or newznab.is_cam(n.title) or res > cap
+        if (n.guid in tried or not newznab.lang_fits(n.title, german) or newznab.is_cam(n.title) or res > cap or res < low
                 or not size_ok(n.size, res, kind, parts, max_gb)):
             return None
         return Pick(n.title, res, True, n.size, nzb=n)
@@ -364,14 +364,14 @@ class Autopilot:
         return [x for x in new if " ".join(newznab.tokens(x)) not in have]
 
     async def _direct_movie(self, t: Tracked, movie: dict, cap: int, limit: float | None,
-                            german: bool) -> list[Pick]:
+                            german: bool, low: int = 0) -> list[Pick]:
         if not self._can_direct("movie"):
             return []
         names, known = await self._names("movie", movie)
         year = movie.get("year")
 
         def pick(n: Nzb) -> Pick | None:
-            return self._nzb_pick(n, cap, "movie", t.tried, 1, limit, german)
+            return self._nzb_pick(n, cap, "movie", t.tried, 1, limit, german, low)
 
         def good(n: Nzb) -> bool:
             return newznab.match_movie(n.title, known, year) and pick(n) is not None
@@ -439,11 +439,11 @@ class Autopilot:
             return Result("running" if missing else "complete")
         have = {e["seasonNumber"] for e in need}
         todo = [s for s in self._left.get(t.key, sorted(have)) if s in have]
-        cap, german = await self._wants(self.sonarr, series)
+        cap, german, low = await self._wants(self.sonarr, series)
         rels: list[dict] = []
         for at, season in enumerate(todo[:SEASONS]):
             r, n = await self._season(t, series, season, [e for e in need if e["seasonNumber"] == season],
-                                      sum(1 for e in aired if e["seasonNumber"] == season), cap, german)
+                                      sum(1 for e in aired if e["seasonNumber"] == season), cap, german, low)
             rels += r
             self._rels[t.key] = (self._rels.get(t.key, []) + r)[-600:]
             self._found[t.key] = self._found.get(t.key, 0) + n
@@ -496,16 +496,16 @@ class Autopilot:
         return out
 
     async def _season(self, t: Tracked, series: dict, season: int, eps: list[dict], aired: int,
-                      cap: int, german: bool) -> tuple[list[dict], int]:
+                      cap: int, german: bool, low: int = 0) -> tuple[list[dict], int]:
         rels = [r for r in await self._releases(t, self.sonarr, "series", seriesId=t.arr_id, seasonNumber=season)
                 if r.get("seasonNumber") in (season, None)]
         need = {e["episodeNumber"]: e for e in eps}
-        picks = [p for r in rels if (p := from_arr(r, cap, "episode", t.tried, aired, german=german))]
+        picks = [p for r in rels if (p := from_arr(r, cap, "episode", t.tried, aired, german=german, least=low))]
         fitting = self.choose([p for p in picks if p.fits], set(need), aired)
         if not any(p.pack for p in fitting):
             left = set(need) - {n for p in fitting for n in p.episodes}
             if left:
-                picks += await self._direct_season(t, series, season, left, len(left) >= aired, aired, cap, german)
+                picks += await self._direct_season(t, series, season, left, len(left) >= aired, aired, cap, german, low)
         n = 0
         for p in self.choose(picks, set(need), aired):
             covered = eps if p.pack else [need[x] for x in p.episodes if x in need]
@@ -514,7 +514,7 @@ class Autopilot:
         return rels, n
 
     async def _direct_season(self, t: Tracked, series: dict, season: int, left: set[int], whole: bool, aired: int,
-                             cap: int, german: bool) -> list[Pick]:
+                             cap: int, german: bool, low: int = 0) -> list[Pick]:
         if not self._can_direct("series"):
             return []
         names, known = await self._names("series", series)
@@ -523,7 +523,7 @@ class Autopilot:
         def pick(n: Nzb, hit: tuple[int, set[int]] | None) -> Pick | None:
             if not hit or hit[0] != season or (hit[1] and not hit[1] & left):
                 return None
-            p = self._nzb_pick(n, cap, "episode", t.tried, len(hit[1]) or aired, None, german)
+            p = self._nzb_pick(n, cap, "episode", t.tried, len(hit[1]) or aired, None, german, low)
             if p:
                 p.season, p.episodes, p.pack = season, hit[1], not hit[1]
             return p

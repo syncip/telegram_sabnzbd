@@ -55,6 +55,17 @@ def furnish(h, db, world):
                 {"res": 1080, "langs": ["German", "English"], "gb": 8, "min": 131, "rate": 8400, "file": "/data/movies/Salz und Eisen (2025)/Salz.und.Eisen.2025.German.DL.1080p.WEB.mkv"}, arr=1)
     world.twice(13, {"res": 1080, "langs": ["German"], "gb": 14.2, "min": 124, "rate": 15000, "file": "/data/movies/Nachtfähre (2021)/Nachtfaehre.2021.German.1080p.BluRay.mkv"},
                 {"res": 1080, "langs": ["German", "English"], "gb": 12, "min": 147, "rate": 11600, "file": "/data/movies/Nachtfähre (2021)/Nachtfaehre.2021.Extended.German.DL.1080p.BluRay.mkv"}, arr=0)
+    # wishes that are done already: better than asked for, only season 1, a book
+    world.on_server["movie"][21] = {"res": 2160, "langs": ["German"], "seen": {}, "added": 1, "copies": 1, "jelly": True}
+    world.on_server["movie"][20] = {"res": 720, "langs": ["German"], "seen": {}, "added": 1, "copies": 1, "jelly": True}
+    arktis = world.shows[world.ids["Station Arktis"]]
+    arktis.update(plan={1: "xxx", 2: "---"}, seasons=[{"seasonNumber": n, "monitored": True} for n in (1, 2)])
+    world._episodes(arktis, ("German",), 2.0)
+    h.store.record_request(2, "series", "Station Arktis", arktis["tmdbId"], arktis["tvdbId"], [1])
+    h.store.track("sonarr", arktis["id"], "Station Arktis", 2, seasons=[1])
+    for i, title, have in ((502, "Hochdruck", False), (503, "Flaute", True), (504, "Morgenrot am Deich", True)):
+        world.book(i, title, "Mara Beispiel", have=have)
+    h.tools.books.add(503, 2, "Flaute – Mara Beispiel (2020)", "")
     m = world.movies[world.ids["Nordlicht"]]
     h.store.track("radarr", m["id"], "Nordlicht", 2)
     world.start("radarr", m, "Nordlicht.2024.German.DL.1080p.WEB", size=9.2)

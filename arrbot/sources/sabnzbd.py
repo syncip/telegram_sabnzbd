@@ -128,9 +128,9 @@ class SABnzbd:
     async def pause(self, on: bool) -> None:
         await self._api({"mode": "pause" if on else "resume"})
 
-    async def limit(self, mb_per_s: int) -> None:
-        """0 = no limit. SABnzbd takes "10M" as an absolute value."""
-        await self._api({"mode": "config", "name": "speedlimit", "value": f"{mb_per_s}M" if mb_per_s else "0"})
+    async def limit(self, mb_per_s: float) -> None:
+        """0 = no limit. SABnzbd takes "2560K" as an absolute value."""
+        await self._api({"mode": "config", "name": "speedlimit", "value": f"{round(mb_per_s * 1024)}K" if mb_per_s else "0"})
 
     async def first(self, nzo_id: str) -> None:
         """Load this one next."""

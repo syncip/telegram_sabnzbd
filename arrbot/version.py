@@ -14,9 +14,15 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 CHANGES = {
+    "3.2.0": "✅ Wünsche prüfen: Die Webseite sagt, welche offenen Wünsche schon erfüllt sind (Plex, Jellyfin, Radarr, Sonarr, Chaptarr) "
+             "und schließt sie auf Knopfdruck. Bessere Qualität zählt als erfüllt, bei Serien zählen nur die gewünschten Staffeln. "
+             "Mehrere Wünsche lassen sich zusammen suchen oder löschen. 📚 Bücher aus Chaptarr stehen bei Wünschen, Bibliothek und Kalender. "
+             "🎚 Neue Wünsche mit Mindestqualität, zum Beispiel „mindestens 480p, besser bis 1080p“. "
+             "📺 Fertige Downloads, die in Plex oder Jellyfin fehlen, werden dort eingetragen, ohne die ganze Bibliothek einzulesen. "
+             "🧹 Doppeltes siehst du nebeneinander und wählst, was bleibt, auch mit einer Regel für alle. Das Tempolimit ist frei einstellbar",
     "3.1.0": "⚙️ Alles lässt sich jetzt auf der Webseite einstellen, in die docker-compose.yml muss nichts mehr. Nach dem ersten Start "
              "führt sie Schritt für Schritt durch die Einrichtung. Jede Verbindung wird sofort geprüft; was nicht funktioniert, wird "
              "erst nach Rückfrage gespeichert. Profile und Ordner kommen direkt aus Radarr und Sonarr. Der erste Account ist immer "

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -185,18 +186,41 @@ async def create(svc: Any, w: ProfileWish) -> str:
     return f"✅ {svc.kind}: Profil „{created.get('name', w.name)}“ angelegt{extra}."
 
 
-def max_resolution(profile: dict) -> int:
-    """Highest resolution a profile may download (0 = unknown)."""
-    best = 0
+def floor_name(name: str, res: int, floor: int) -> str:
+    """The lower limit stands in the name, so everybody sees it and the autopilot keeps to it (see floor)."""
+    if floor == res:
+        return f"Nur {name.replace(' Nur ', ', nur ')}"
+    return f"{name}, ab {floor}p" if floor > 480 else name
+
+
+def floor(profile: dict) -> int:
+    """Nothing below this, not even if there is nothing else (0: not said). From the names given by floor_name."""
+    m = re.search(r"^Nur (4K|\d{3,4})p?\b|, ab (4K|\d{3,4})p?$", profile.get("name") or "")
+    if not m:
+        return 0
+    raw = m[1] or m[2]
+    return 2160 if raw == "4K" else int(raw)
+
+
+def _allowed(profile: dict) -> list[int]:
+    out = []
 
     def walk(items: list[dict], allowed: bool) -> None:
-        nonlocal best
         for i in items:
             ok = allowed or bool(i.get("allowed"))
             if i.get("items"):
                 walk(i["items"], ok)
-            elif ok:
-                best = max(best, _res(i))
+            elif ok and _res(i):
+                out.append(_res(i))
 
     walk(profile.get("items") or [], False)
-    return best
+    return out
+
+
+def max_resolution(profile: dict) -> int:
+    """Highest resolution a profile may download (0 = unknown)."""
+    return max(_allowed(profile), default=0)
+
+
+def min_resolution(profile: dict) -> int:
+    return min(_allowed(profile), default=0)
