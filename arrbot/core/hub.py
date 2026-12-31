@@ -960,7 +960,7 @@ class Hub:
             return []
         seen = None
         for a in accounts:
-            mine = {self.tmdb for kind, self.tmdb, _ in self.profile_db.known(a.user_id, "watched") if kind == "movie" and self.tmdb}
+            mine = {tid for kind, tid, _ in self.profile_db.known(a.user_id, "watched") if kind == "movie" and tid}
             seen = mine if seen is None else seen & mine
         try:
             movies = [m for m in await self.radarr.library() if m.get("tmdbId") in (seen or set()) and m.get("sizeOnDisk")]

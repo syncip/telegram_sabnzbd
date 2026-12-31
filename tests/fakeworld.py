@@ -1,0 +1,751 @@
+"""A whole fake household for tests and the demo page: Radarr, Sonarr, Chaptarr, SABnzbd, Plex, Jellyfin, TMDB and two
+indexers behind one httpx transport. It keeps state: a wish is searched, "downloaded" (`step`) and shows up in Plex.
+All titles are made up. Use `world.install(monkeypatch)`: every httpx client without its own transport talks to it."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+from arrbot.ai.llm import Turn
+from arrbot.config import ArrConfig, Config, LLMConfig
+
+GB = 2**30
+NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
+iso = lambda days=0.0: (NOW() + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+unix = lambda days=0.0: int((NOW() + timedelta(days=days)).timestamp())  # noqa: E731
+
+LANG = {"German": 4, "English": 1, "French": 2, "Spanish": 3, "Italian": 5}
+CODES = {"German": "ger", "English": "eng"}
+
+
+def items(*allowed):
+    """Quality list of a profile."""
+    out = []
+    for i, (name, res) in enumerate((("SDTV", 480), ("WEBDL-720p", 720), ("WEBDL-1080p", 1080), ("WEBDL-2160p", 2160)), 1):
+        out.append({"quality": {"id": i, "name": name, "resolution": res}, "items": [], "allowed": res in allowed})
+    return out
+
+
+def release(title, res=1080, langs=("German",), size=8.0, why=(), indexer="Schatzkarte", age=3):
+    return {"guid": title, "indexerId": 1, "indexer": indexer, "title": title, "size": int(size * GB), "age": age,
+            "rejected": bool(why), "rejections": list(why), "seeders": None, "protocol": "usenet",
+            "quality": {"quality": {"id": 3, "name": f"WEBDL-{res}p", "resolution": res}},
+            "languages": [{"id": LANG.get(x, 0), "name": x} for x in langs]}
+
+
+class FakeWorld:
+    def __init__(self):
+        self.next = 1000
+        self.calls: list[tuple[str, str, str]] = []  # (host, method, path)
+        self.down: set[str] = set()  # hosts that do not answer
+        self.commands: list[tuple[str, dict]] = []
+        self.deleted: list[tuple[str, str]] = []
+        self.added_urls: list[dict] = []
+        self.slots: list[dict] = []
+        self.sab_history: list[dict] = []
+        self.sab_paused = False
+        self.history = {"radarr": [], "sonarr": []}
+        self.queue = {"radarr": [], "sonarr": [], "chaptarr": []}
+        self.releases: dict[tuple[str, int], list[dict]] = {}
+        self.auto: set = set()  # tmdb/tvdb ids a search finds a release for
+        self.sections_refreshed = 0
+        # indexers: what they say about their limits (None: they say nothing)
+        self.ix = {"ix1": {"key": "eins", "hits": 40, "max": 200, "grabs": 5, "gmax": 50, "say": True, "error": None},
+                   "ix2": {"key": "zwei", "hits": 0, "max": 100, "grabs": 0, "gmax": 20, "say": False, "error": None}}
+        self.ix_queries: list[tuple[str, dict]] = []
+        self.nzbs: list[tuple[str, int, int]] = []  # (title, size, category)
+        self.profiles = {n: [{"id": 1, "name": "Standard Deutsch", "items": items(720, 1080), "cutoff": 3, "minFormatScore": 0,
+                              "upgradeAllowed": True, "formatItems": [], "language": {"id": 4, "name": "German"}},
+                             {"id": 2, "name": "4K", "items": items(1080, 2160), "cutoff": 4, "minFormatScore": 0,
+                              "upgradeAllowed": True, "formatItems": [], "language": {"id": 4, "name": "German"}}]
+                         for n in ("radarr", "sonarr")}
+        self.formats = {"radarr": [], "sonarr": []}
+        self._library()
+
+    # ---- the library ---------------------------------------------------------------------------------------
+    def _id(self):
+        self.next += 1
+        return self.next
+
+    def movie(self, tmdb, title, year, *, have=None, langs=("German",), named=None, res=1080, added=-30, genres=("Drama",),
+              monitored=True, profile=1, available=True, digital=None, plex=True, plex_res=None, watched=None, lib=True, runtime=100,
+              jelly=True):
+        """have: GB on disk (None: missing). watched: {token: days since} of who saw it."""
+        m = {"tmdbId": tmdb, "title": title, "originalTitle": title, "year": year, "imdbId": f"tt{tmdb:07d}", "runtime": runtime,
+             "overview": f"{title}: ein erfundener Film für die Vorschau.", "genres": list(genres), "status": "released",
+             "images": [], "ratings": {"tmdb": {"value": 7.1, "votes": 900}}, "alternateTitles": [],
+             "digitalRelease": digital or f"{year}-06-01T00:00:00Z", "inCinemas": f"{year}-01-10T00:00:00Z",
+             "collection": None}
+        self.known_movies[tmdb] = m
+        if not lib:
+            return m
+        m.update(id=self._id(), monitored=monitored, qualityProfileId=profile, hasFile=have is not None, isAvailable=available,
+                 added=iso(added), sizeOnDisk=int((have or 0) * GB), path=f"/movies/{title} ({year})", rootFolderPath="/movies")
+        if have is not None:
+            self._movie_file(m, res, langs, named or langs, int(have * GB))
+            if plex:
+                self.on_server["movie"][tmdb] = {"res": plex_res or res, "langs": list(langs), "seen": dict(watched or {}),
+                                                 "added": unix(added), "copies": 1, "jelly": jelly}
+        self.movies[m["id"]] = m
+        return m
+
+    def _movie_file(self, m, res, langs, named, size):
+        m["movieFile"] = {"id": m["id"] + 50000, "movieId": m["id"], "size": size, "dateAdded": iso(),
+                          "relativePath": f"{m['title']}.mkv", "quality": {"quality": {"name": f"WEBDL-{res}p", "resolution": res}},
+                          "languages": [{"id": LANG[x], "name": x} for x in named],
+                          "mediaInfo": {"audioLanguages": "/".join(CODES[x] for x in langs), "resolution": f"x{res}"}}
+        m.update(hasFile=True, sizeOnDisk=size)
+
+    def show(self, tvdb, title, year, seasons, *, tmdb=None, ended=True, monitored=True, profile=1, lib=True, added=-60,
+             genres=("Drama",), size=2.0, langs=("German", "English"), plex=True, watched=None, server_langs=None, seen_part=None):
+        """seasons: {number: "xx-~"} – x there, - missing, ~ not aired yet."""
+        s = {"tvdbId": tvdb, "tmdbId": tmdb or tvdb + 500000, "title": title, "year": year, "status": "ended" if ended else "continuing",
+             "overview": f"{title}: eine erfundene Serie für die Vorschau.", "genres": list(genres), "images": [],
+             "ratings": {"value": 7.8, "votes": 500}, "alternateTitles": [], "network": "Beispiel-TV", "titleSlug": str(tvdb),
+             "seasons": [{"seasonNumber": n, "monitored": True} for n in seasons], "plan": seasons}
+        self.known_shows[tvdb] = s
+        if not lib:
+            return s
+        s.update(id=self._id(), monitored=monitored, qualityProfileId=profile, added=iso(added), path=f"/tv/{title}", rootFolderPath="/tv")
+        self.shows[s["id"]] = s
+        self._episodes(s, langs, size)
+        if plex:
+            self.on_server["series"][tvdb] = {"seen": dict(watched or {}), "added": unix(added), "part": dict(seen_part or {}),
+                                              "langs": list(server_langs or langs), "res": 1080}
+        return s
+
+    def _episodes(self, s, langs, size, monitored=True):
+        self.eps[s["id"]] = eps = []
+        total = sum(len(v) for v in s["plan"].values())
+        n = 0
+        for season, plan in s["plan"].items():
+            for i, c in enumerate(plan, 1):
+                n += 1
+                e = {"id": self._id(), "seriesId": s["id"], "seasonNumber": season, "episodeNumber": i, "title": f"Teil {i}",
+                     "airDateUtc": iso(3 + i if c == "~" else -7.0 * (total - n) - 5), "monitored": monitored, "hasFile": False}
+                eps.append(e)
+                if c == "x":
+                    self._episode_file(e, langs, size)
+
+    def _episode_file(self, e, langs, size, res=1080):
+        fid = e["id"] + 100000
+        e.update(hasFile=True, episodeFileId=fid)
+        e["episodeFile"] = {"id": fid, "seriesId": e["seriesId"], "seasonNumber": e["seasonNumber"], "size": int(size * GB),
+                            "relativePath": f"S{e['seasonNumber']:02d}E{e['episodeNumber']:02d}.German.mkv", "dateAdded": iso(),
+                            "quality": {"quality": {"name": f"WEBDL-{res}p", "resolution": res}},
+                            "languages": [{"id": LANG[x], "name": x} for x in langs],
+                            "mediaInfo": {"audioLanguages": "/".join(CODES[x] for x in langs)}}
+
+    def _series(self, s):
+        """With the statistics Sonarr counts."""
+        eps, now = self.eps.get(s["id"], []), iso()
+        out = {k: v for k, v in s.items() if k != "plan"}
+
+        def stats(es):
+            files = [e for e in es if e["hasFile"]]
+            aired = [e for e in es if e["airDateUtc"] <= now and (e["monitored"] or e["hasFile"])]
+            nxt = min((e["airDateUtc"] for e in es if e["airDateUtc"] > now), default=None)
+            return {"episodeFileCount": len(files), "episodeCount": len(aired), "totalEpisodeCount": len(es), "nextAiring": nxt,
+                    "sizeOnDisk": sum(e["episodeFile"]["size"] for e in files)}
+
+        out["statistics"] = stats([e for e in eps if e["seasonNumber"] > 0])
+        out["seasons"] = [{**x, "statistics": stats([e for e in eps if e["seasonNumber"] == x["seasonNumber"]])} for x in s["seasons"]]
+        out["nextAiring"] = out["statistics"]["nextAiring"]
+        return out
+
+    def _library(self):
+        self.known_movies, self.known_shows, self.movies, self.shows, self.eps = {}, {}, {}, {}, {}
+        self.on_server = {"movie": {}, "series": {}}
+        a, b = "tok-admin", "tok-lena"  # Plex accounts; both saw / only one
+        m, s = self.movie, self.show
+        m(11, "Salz und Eisen", 2025, have=22, res=2160, profile=2, added=0, langs=("German", "English"))
+        m(12, "Windstille", 2019, have=5.8, res=720, added=-200, watched={a: 41, b: 50})
+        m(13, "Nachtfähre", 2021, have=14.2, added=-300, watched={a: 63, b: 70})
+        m(14, "Kupferberg", 2022, have=9.6, added=-90, watched={a: 35})
+        m(15, "Der Leuchtturmwärter", 2014, have=11, added=-700, watched={a: 420, b: 430})
+        m(16, "Sand im Getriebe", 2018, have=8.3, added=-210)
+        m(17, "Stille Wasser", 2017, have=12.7, added=-270, langs=("English",), named=("German",))
+        m(18, "Kalter Hafen", 2020, have=7.4, added=-20, langs=("English",))
+        m(19, "Frisch geladen", 2024, have=6.1, added=0, plex=False)
+        m(20, "Das letzte Stellwerk", 2023, added=-2)
+        m(21, "Rote Erde", 2016, added=-9)
+        m(22, "Nordlicht", 2024, added=0)
+        m(23, "Kaltes Wasser", 2027, added=-5, available=False, digital=iso(22))
+        for i, t in enumerate(("Das Tor", "Der Turm", "Die Insel", "Der Sturm"), 1):
+            m(30 + i, f"Sturmkinder: {t}", 2000 + i * 2, have=9 if i <= 2 else None, lib=i <= 2, added=-400,
+              watched={a: 100} if i == 1 else None)
+        m(41, "Zwei links, zwei rechts", 1998, lib=False, genres=("Comedy",), runtime=84)
+        m(42, "Pudding für alle", 2005, lib=False, genres=("Comedy", "Family"), runtime=81)
+        m(43, "Der Fahrplan", 2012, lib=False, genres=("Thriller",), runtime=117)
+        m(44, "Kometenjahr", 2024, lib=False, genres=("Science Fiction",), runtime=131)
+        s(71, "Hafenlichter", 2024, {1: "xxxxxxxx", 2: "xxxxxx--"}, ended=False, genres=("Crime",), seen_part={a: 5})
+        s(72, "Station Arktis", 2025, {1: "xxx---"}, added=-1)
+        s(73, "Die Kartografin", 2022, {1: "xxxx", 2: "xxxx", 3: "xxxx~~"}, ended=False, watched={b: 2})
+        s(74, "Zweite Reihe", 2019, {1: "xxxxxx", 2: "xxxxxx"}, watched={a: 35, b: 38}, server_langs=("English",))
+        s(75, "Winterhafen", 2012, {1: "xxxx", 2: "xxxx", 3: "xxxx"}, added=-900, watched={a: 730, b: 740})
+        s(76, "Das blaue Haus", 2021, {1: "xxxxxx"}, added=-220)
+        s(81, "Zwei Brüder und ein Sofa", 2003, {n: "-" * 8 for n in range(1, 13)}, lib=False, genres=("Comedy",))
+        self.on_server["movie"][99] = {"title": "Alte Fähre", "year": 1995, "res": 1080, "langs": ["German"], "seen": {}, "added": unix(-800),
+                                       "copies": 1, "jelly": True}
+        self.known_movies[99] = {"tmdbId": 99, "title": "Alte Fähre", "originalTitle": "Alte Fähre", "year": 1995, "genres": [], "images": [],
+                                 "status": "released"}
+        self.on_server["movie"][16]["copies"] = 2  # Sand im Getriebe: twice in Plex
+        self.collections = {5: ("Sturmkinder Filmreihe", [31, 32, 33, 34])}
+        for i in (31, 32, 33, 34):
+            self.known_movies[i]["collection"] = {"title": "Sturmkinder Filmreihe", "tmdbId": 5}
+        ids = {x["title"]: x["id"] for x in [*self.movies.values(), *self.shows.values()]}
+        self.ids = ids
+        self.releases[("radarr", ids["Das letzte Stellwerk"])] = [
+            release("Das.letzte.Stellwerk.2023.1080p.WEB.h264-A", langs=("English",), why=["Language is not wanted"]),
+            release("Das.letzte.Stellwerk.2023.720p.WEB.h264-B", 720, ("English",), 3, ["Language is not wanted"])]
+        hafen = [e for e in self.eps[ids["Hafenlichter"]] if not e["hasFile"]]
+        self.releases[("sonarr", hafen[0]["id"])] = [
+            release("Hafenlichter.S02E07.German.720p.WEB.h264", 720, size=1.1, why=["WEBDL-720p is not wanted in profile"], age=9),
+            release("Hafenlichter.S02E07.1080p.WEB.h264", 1080, ("English",), 2.2, ["Language is not wanted"], age=16)]
+
+    # ---- time goes on ---------------------------------------------------------------------------------------
+    def start(self, app, item, title, eps=(), size=8.0, nzo=None):
+        """A download starts: queue entries and SABnzbd slot."""
+        nzo = nzo or f"nzo{self._id()}"
+        self.slots.append({"nzo_id": nzo, "filename": title, "status": "Downloading" if not self.slots else "Queued", "percentage": "0",
+                           "mb": str(size * 1024), "mbleft": str(size * 1024), "timeleft": "0:08:00", "index": len(self.slots)})
+        for e in eps or [None]:
+            q = {"id": self._id(), "downloadId": nzo, "title": title, "size": size * GB, "sizeleft": size * GB, "status": "downloading",
+                 "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading"}
+            if app == "radarr":
+                q.update(movieId=item["id"], movie=item)
+            else:
+                q.update(seriesId=item["id"], series=item, episodeId=e["id"], seasonNumber=e["seasonNumber"], episode=e)
+            self.queue[app].append(q)
+            self._event(app, "grabbed", q, e)
+        return nzo
+
+    def _event(self, app, kind, q, e):
+        rec = {"id": self._id(), "eventType": kind, "date": iso(), "downloadId": q["downloadId"], "sourceTitle": q["title"],
+               "quality": {"quality": {"name": "WEBDL-1080p"}}, "data": {"indexer": "Schatzkarte"}}
+        rec.update({k: q[k] for k in ("movieId", "movie", "seriesId", "series", "episodeId") if k in q})
+        if e:
+            rec["episode"] = e
+        self.history[app].append(rec)
+
+    def step(self, pct=100):
+        """The running downloads reach pct; at 100 they are imported and visible on the media server."""
+        for slot in list(self.slots):
+            slot.update(percentage=str(pct), mbleft=str(float(slot["mb"]) * (100 - pct) / 100), status="Downloading")
+            if pct < 100:
+                continue
+            self.slots.remove(slot)
+            self.sab_history.append({"nzo_id": slot["nzo_id"], "status": "Completed"})
+            for app in ("radarr", "sonarr"):
+                for q in [q for q in self.queue[app] if q["downloadId"] == slot["nzo_id"]]:
+                    self.queue[app].remove(q)
+                    if app == "radarr":
+                        m = self.movies[q["movieId"]]
+                        self._movie_file(m, 1080, ("German", "English"), ("German", "English"), int(q["size"]))
+                        self.on_server["movie"][m["tmdbId"]] = {"res": 1080, "langs": ["German", "English"], "seen": {}, "added": unix(),
+                                                                "copies": 1, "jelly": True}
+                    else:
+                        e = q["episode"]
+                        self._episode_file(e, ("German", "English"), 2.0)
+                        s = self.shows[q["seriesId"]]
+                        self.on_server["series"].setdefault(s["tvdbId"], {"seen": {}, "part": {}, "added": unix(), "langs": ["German"], "res": 1080})
+                    self._event(app, "downloadFolderImported", q, q.get("episode"))
+
+    # ---- transport -------------------------------------------------------------------------------------------
+    def install(self, monkeypatch=None):
+        real, world = httpx.AsyncClient.__init__, self
+
+        def init(client, *a, **kw):
+            if kw.get("transport") is None:
+                kw["transport"] = httpx.MockTransport(world.handle)
+            real(client, *a, **kw)
+
+        if monkeypatch:
+            monkeypatch.setattr(httpx.AsyncClient, "__init__", init)
+        else:
+            httpx.AsyncClient.__init__ = init
+
+    def handle(self, req: httpx.Request) -> httpx.Response:
+        host, path, method = req.url.host, req.url.path, req.method
+        self.calls.append((host, method, path))
+        if host in self.down:
+            raise httpx.ConnectError("weg", request=req)
+        q = dict(req.url.params)
+        body = None
+        if req.content and "json" in req.headers.get("content-type", ""):
+            body = json.loads(req.content)
+        fn = {"radarr": self._arr, "sonarr": self._arr, "chaptarr": self._chaptarr, "sab": self._sab, "plex": self._plex, "plex.tv": self._plextv,
+              "api.themoviedb.org": self._tmdb, "ix1": self._indexer, "ix2": self._indexer, "jelly": self._jelly}.get(host)
+        out = fn(host, method, path, q, body, req) if fn else None
+        if isinstance(out, httpx.Response):
+            return out
+        if out is None:
+            return httpx.Response(404, json={"message": "NotFound"})
+        return httpx.Response(200, json=out)
+
+    # ---- Radarr and Sonarr -----------------------------------------------------------------------------------
+    def _arr(self, app, method, path, q, body, req):
+        p = path.removeprefix("/api/v3")
+        radarr = app == "radarr"
+        if p == "/system/status":
+            return {"version": "5.0", "appName": app}
+        if p == "/qualityprofile":
+            if method == "POST":
+                body = {**body, "id": self._id()}
+                self.profiles[app].append(body)
+                return body
+            return self.profiles[app]
+        if m := re.fullmatch(r"/qualityprofile/(\d+)", p):
+            return next(x for x in self.profiles[app] if x["id"] == int(m[1]))
+        if p == "/customformat":
+            if method == "POST":
+                body = {**body, "id": self._id()}
+                self.formats[app].append(body)
+                return body
+            return self.formats[app]
+        if p == "/language":
+            return [{"id": i, "name": n} for n, i in LANG.items()] + [{"id": -1, "name": "Any"}, {"id": -2, "name": "Original"}]
+        if p == "/rootfolder":
+            return [{"id": 1, "path": "/movies" if radarr else "/tv", "accessible": True, "freeSpace": 1800 * GB}]
+        if p == "/diskspace":
+            return [{"path": "/", "freeSpace": 1800 * GB, "totalSpace": 12000 * GB}]
+        if p in ("/health", "/indexer", "/manualimport"):
+            return []
+        if p == "/downloadclient":
+            return [{"enable": True, "implementation": "Sabnzbd", "fields": [
+                {"name": "movieCategory" if radarr else "tvCategory", "value": "movies" if radarr else "tv"}]}]
+        if p == "/history/since":
+            return [h for h in self.history[app] if h["date"] >= q["date"]]
+        if p == "/queue":
+            return {"records": self.queue[app]}
+        if m := re.fullmatch(r"/queue/(\d+)", p):
+            gone = next((x for x in self.queue[app] if x["id"] == int(m[1])), None)
+            if gone:
+                self.queue[app].remove(gone)
+                self.slots = [s for s in self.slots if s["nzo_id"] != gone["downloadId"]]
+            return {}
+        if p == "/calendar":
+            start, end = q["start"], q["end"]
+            if radarr:
+                return [m for m in self.movies.values() if start <= m["digitalRelease"][:10] <= end]
+            return [{**e, "series": self._series(self.shows[sid])} for sid, es in self.eps.items() for e in es
+                    if start <= e["airDateUtc"][:10] <= end]
+        if p == "/command":
+            return self._command(app, body) if method == "POST" else []
+        if p.startswith("/command/"):
+            return {"id": 1, "status": "completed", "message": self.last_result}
+        if p == "/release":
+            if method == "POST":
+                return self._grab(app, body["guid"])
+            if "movieId" in q:
+                return self.releases.get((app, int(q["movieId"])), [])
+            if "episodeId" in q:
+                return self.releases.get((app, int(q["episodeId"])), [])
+            season = [e["id"] for e in self.eps.get(int(q["seriesId"]), []) if e["seasonNumber"] == int(q["seasonNumber"])]
+            return [r for i in season for r in self.releases.get((app, i), [])]
+        return self._movies(method, p, q, body) if radarr else self._shows(method, p, q, body)
+
+    last_result = "0 reports downloaded."
+
+    def _command(self, app, body):
+        self.commands.append((app, body))
+        n, got = body["name"], 0
+        if n == "MoviesSearch":
+            for i in body["movieIds"]:
+                m = self.movies[i]
+                if m["tmdbId"] in self.auto and not m["hasFile"]:
+                    self.start("radarr", m, f"{m['title'].replace(' ', '.')}.{m['year']}.German.DL.1080p.WEB")
+                    got += 1
+        elif "Search" in n:
+            sid = body.get("seriesId") or next((e["seriesId"] for es in self.eps.values() for e in es if e["id"] in body["episodeIds"]), 0)
+            s = self.shows.get(sid)
+            if s and s["tvdbId"] in self.auto:
+                eps = [e for e in self.eps[sid] if not e["hasFile"] and e["monitored"] and e["airDateUtc"] <= iso()
+                       and body.get("seasonNumber") in (None, e["seasonNumber"]) and ("episodeIds" not in body or e["id"] in body["episodeIds"])]
+                for n_ in sorted({e["seasonNumber"] for e in eps}):
+                    self.start("sonarr", s, f"{s['title'].replace(' ', '.')}.S{n_:02d}.German.DL.1080p.WEB", [e for e in eps if e["seasonNumber"] == n_])
+                    got += 1
+        self.last_result = f"{got} reports downloaded."
+        return {"id": self._id(), "name": n, "status": "queued", "body": body}
+
+    def _grab(self, app, guid):
+        for (a, i), rels in self.releases.items():
+            if a == app and (r := next((x for x in rels if x["guid"] == guid), None)):
+                if app == "radarr":
+                    self.start(app, self.movies[i], r["title"], size=r["size"] / GB)
+                else:
+                    e = next(e for es in self.eps.values() for e in es if e["id"] == i)
+                    self.start(app, self.shows[e["seriesId"]], r["title"], [e], r["size"] / GB)
+                return {}
+        return httpx.Response(404, json={"message": "Release weg"})
+
+    @staticmethod
+    def _hits(known, term):
+        words = re.findall(r"\w+", re.sub(r"\b(19|20)\d\d\b", "", term.lower()))
+        return [x for x in known.values() if words and all(w in x["title"].lower() for w in words)]
+
+    def _movies(self, method, p, q, body):
+        if p == "/movie/lookup":
+            return self._hits(self.known_movies, q["term"])
+        if p == "/movie/lookup/tmdb":
+            return self.known_movies.get(int(q["tmdbId"]))
+        if p == "/movie":
+            if method == "GET":
+                return list(self.movies.values())
+            m = self.known_movies[body["tmdbId"]]
+            m.update({k: body[k] for k in ("qualityProfileId", "rootFolderPath", "monitored")}, id=self._id(), hasFile=False, isAvailable=True,
+                     added=iso(), sizeOnDisk=0)
+            self.movies[m["id"]] = m
+            return m
+        if (x := re.fullmatch(r"/movie/(\d+)", p)) and int(x[1]) in self.movies:
+            i = int(x[1])
+            if method == "DELETE":
+                m = self.movies.pop(i)
+                self.deleted.append(("radarr", m["title"]))
+                if q.get("deleteFiles") == "true":
+                    self.on_server["movie"].pop(m["tmdbId"], None)
+                for k in ("id", "movieFile"):
+                    m.pop(k, None)
+                m["hasFile"] = False
+                return {}
+            if method == "PUT":
+                self.movies[i].update({k: body[k] for k in ("monitored", "qualityProfileId") if k in body})
+            return self.movies[i]
+        if x := re.fullmatch(r"/moviefile/(\d+)", p):
+            self.deleted.append(("moviefile", x[1]))
+            return {}
+        return None
+
+    def _shows(self, method, p, q, body):
+        if p == "/series/lookup":
+            if q["term"].startswith("tvdb:"):
+                s = self.known_shows.get(int(q["term"][5:]))
+                return [self._series(s) if s.get("id") else {k: v for k, v in s.items() if k != "plan"}] if s else []
+            return [self._series(s) if s.get("id") else {k: v for k, v in s.items() if k != "plan"} for s in self._hits(self.known_shows, q["term"])]
+        if p == "/series":
+            if method == "GET":
+                return [self._series(s) for s in self.shows.values()]
+            s = self.known_shows[body["tvdbId"]]
+            s.update({k: body[k] for k in ("qualityProfileId", "rootFolderPath", "monitored", "seasons")}, id=self._id(), added=iso())
+            self.shows[s["id"]] = s
+            opt = body["addOptions"]
+            self._episodes(s, ("German",), 2.0, monitored=opt["monitor"] not in ("none", "future"))
+            if opt.get("searchForMissingEpisodes"):
+                self._command("sonarr", {"name": "SeriesSearch", "seriesId": s["id"]})
+            return self._series(s)
+        if (x := re.fullmatch(r"/series/(\d+)", p)) and int(x[1]) in self.shows:
+            s = self.shows[int(x[1])]
+            if method == "DELETE":
+                self.shows.pop(s["id"])
+                self.deleted.append(("sonarr", s["title"]))
+                if q.get("deleteFiles") == "true":
+                    self.on_server["series"].pop(s["tvdbId"], None)
+                s.pop("id")
+                return {}
+            if method == "PUT":
+                s.update({k: body[k] for k in ("monitored", "qualityProfileId") if k in body})
+                s["seasons"] = [{"seasonNumber": y["seasonNumber"], "monitored": y["monitored"]} for y in body["seasons"]]
+            return self._series(s)
+        if p == "/episode":
+            return [e for e in self.eps.get(int(q["seriesId"]), []) if q.get("seasonNumber") in (None, str(e["seasonNumber"]))]
+        if p == "/episode/monitor":
+            for es in self.eps.values():
+                for e in es:
+                    if e["id"] in body["episodeIds"]:
+                        e["monitored"] = body["monitored"]
+            return []
+        if x := re.fullmatch(r"/episode/(\d+)", p):
+            return next((e for es in self.eps.values() for e in es if e["id"] == int(x[1])), None)
+        if p == "/episodefile":
+            return [e["episodeFile"] for e in self.eps.get(int(q["seriesId"]), []) if e["hasFile"]]
+        if p.startswith("/episodefile/"):
+            ids = body["episodeFileIds"] if body else [int(p.rsplit("/", 1)[1])]
+            for es in self.eps.values():
+                for e in es:
+                    if e.get("episodeFileId") in ids:
+                        self.deleted.append(("episodefile", str(e["episodeFileId"])))
+                        e.update(hasFile=False, episodeFileId=0)
+                        e.pop("episodeFile", None)
+            return {}
+        return None
+
+    def _chaptarr(self, app, method, path, q, body, req):
+        p = path.removeprefix("/api/v1")
+        book = {"id": 501, "title": "Tiefdruck", "foreignBookId": "b1", "titleSlug": "b1", "monitored": True, "grabbed": False,
+                "author": {"authorName": "Mara Beispiel", "foreignAuthorId": "a1"}, "statistics": {"bookFileCount": 0}, "releaseDate": "2020-01-01"}
+        return {"/system/status": {"version": "0.9"}, "/queue": {"records": []}, "/health": [], "/rootfolder": [{"path": "/books", "ebook": True}],
+                "/diskspace": [], "/book": [book], "/book/lookup": [book], "/bookfile": [], "/release": [], "/qualityprofile": [], "/book/501": book,
+                "/indexer": []}.get(p, {} if method in ("POST", "PUT") else None)
+
+    # ---- SABnzbd, indexers --------------------------------------------------------------------------------------
+    def _sab(self, app, method, path, q, body, req):
+        form = dict(httpx.QueryParams(req.content.decode())) if method == "POST" else q
+        mode = form.get("mode")
+        if mode == "addurl":
+            self.added_urls.append(form)
+            nzo = f"nzo{self._id()}"
+            self.slots.append({"nzo_id": nzo, "filename": form["nzbname"], "status": "Downloading", "percentage": "0", "mb": "8000",
+                               "mbleft": "8000", "timeleft": "0:08:00", "index": len(self.slots)})
+            return {"status": True, "nzo_ids": [nzo]}
+        if mode == "history":
+            return {"history": {"slots": self.sab_history}}
+        if mode in ("pause", "resume"):
+            self.sab_paused = mode == "pause"
+            return {"status": True}
+        if mode == "version":
+            return {"version": "4.5"}
+        return {"queue": {"paused": self.sab_paused, "slots": self.slots, "kbpersec": "43000" if self.slots else "0"}}
+
+    def _indexer(self, host, method, path, q, body, req):
+        ix = self.ix[host]
+        if q.get("apikey") != ix["key"]:
+            return httpx.Response(200, text='<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>')
+        t = q.get("t")
+        self.ix_queries.append((host, {k: v for k, v in q.items() if k != "apikey"}))
+        if t == "caps":
+            return httpx.Response(200, text='<caps><server title="Schatzkarte"/><limits max="100" default="50"/><searching>'
+                                            '<search available="yes"/><movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>'
+                                            '<tv-search available="yes" supportedParams="q,tvdbid,season,ep"/></searching></caps>')
+        if ix["error"] or ix["hits"] >= ix["max"]:
+            return httpx.Response(200, text='<?xml version="1.0"?><error code="500" description="Request limit reached"/>')
+        ix["hits"] += 1
+        words = re.findall(r"\w+", (q.get("q") or "").lower())
+        hits = [n for n in self.nzbs if all(w in n[0].lower() for w in words)]
+        rows = "".join(f'<item><title>{t_}</title><guid>{t_}</guid><pubDate>Mon, 28 Dec 2026 10:00:00 +0000</pubDate>'
+                       f'<enclosure url="http://{host}/get/{t_}" length="{size}"/><newznab:attr name="category" value="{cat}"/></item>'
+                       for t_, size, cat in hits)
+        say = (f'<newznab:apilimits apicurrent="{ix["hits"]}" apimax="{ix["max"]}" grabcurrent="{ix["grabs"]}" grabmax="{ix["gmax"]}" '
+               f'apioldesttime="{(NOW() - timedelta(hours=20)).strftime("%a, %d %b %Y %H:%M:%S +0000")}"/>') if ix["say"] else ""
+        return httpx.Response(200, text='<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>'
+                                        f"{say}{rows}</channel></rss>")
+
+    # ---- Plex ---------------------------------------------------------------------------------------------------
+    def _media(self, key, x, n=0):
+        return {"id": key * 10 + n, "videoResolution": {2160: "4k"}.get(x["res"], str(x["res"])), "height": x["res"], "bitrate": 8000 - 3000 * n,
+                "Part": [{"id": key * 10 + n, "file": f"/data/{key}-{n}.mkv", "size": (8 - 3 * n) * GB, "Stream": [
+                    {"streamType": 2, "languageCode": CODES[y], "language": y} for y in x["langs"]]}]}
+
+    def _plex_movie(self, tmdb, x, tok):
+        m, seen = self.known_movies.get(tmdb) or {}, x["seen"].get(tok)
+        out = {"type": "movie", "ratingKey": str(tmdb), "title": m.get("title") or x.get("title"), "year": m.get("year") or x.get("year"),
+               "Guid": [{"id": f"tmdb://{tmdb}"}], "Genre": [], "addedAt": x["added"], "duration": 6000000,
+               "Media": [self._media(tmdb, x if i == 0 else {**x, "res": 720}, i) for i in range(x["copies"])]}
+        if seen is not None:
+            out.update(viewCount=1, lastViewedAt=unix(-seen))
+        elif x.get("half", {}).get(tok):
+            out.update(viewOffset=2000000, lastViewedAt=unix(-1))
+        return out
+
+    def _plex_eps(self, tvdb, x, tok):
+        s = self.known_shows[tvdb]
+        eps = [e for e in self.eps.get(s.get("id"), []) if e["hasFile"]]
+        n = len(eps) if tok in x["seen"] else x["part"].get(tok, 0)
+        return [{"type": "episode", "ratingKey": str(e["id"]), "grandparentRatingKey": str(tvdb), "grandparentTitle": s["title"],
+                 "parentIndex": e["seasonNumber"], "index": e["episodeNumber"], "title": e["title"], "addedAt": x["added"],
+                 "Media": [self._media(e["id"], x)], **({"viewCount": 1, "lastViewedAt": unix(-x["seen"].get(tok, 3))} if i < n else {})}
+                for i, e in enumerate(eps)]
+
+    def _plex(self, host, method, path, q, body, req):
+        tok = req.headers.get("X-Plex-Token")
+        box = lambda **k: {"MediaContainer": k}  # noqa: E731
+        if path == "/identity":
+            return box(machineIdentifier="maschine", version="1.40")
+        if method == "DELETE":
+            m = re.fullmatch(r"/library/metadata/(\d+)/media/(\d+)", path)
+            self.on_server["movie"][int(m[1])]["copies"] -= 1
+            self.deleted.append(("plex", m[2]))
+            return {}
+        if path == "/library/sections":
+            return box(Directory=[{"key": "1", "type": "movie", "title": "Filme"}, {"key": "2", "type": "show", "title": "Serien"}])
+        if path.endswith("/refresh"):
+            self.sections_refreshed += 1
+            return {}
+        if path == "/library/sections/1/all":
+            return box(Metadata=[self._plex_movie(t, x, tok) for t, x in self.on_server["movie"].items()])
+        if path == "/library/sections/2/all":
+            if q.get("type") == "4":
+                return box(Metadata=[e for t, x in self.on_server["series"].items() for e in self._plex_eps(t, x, tok)])
+            out = []
+            for t, x in self.on_server["series"].items():
+                eps = self._plex_eps(t, x, tok)
+                seen = [e for e in eps if e.get("viewCount")]
+                s = self.known_shows[t]
+                out.append({"type": "show", "ratingKey": str(t), "title": s["title"], "year": s["year"], "Guid": [{"id": f"tvdb://{t}"}],
+                            "leafCount": len(eps), "viewedLeafCount": len(seen), "addedAt": x["added"],
+                            **({"lastViewedAt": max(e["lastViewedAt"] for e in seen)} if seen else {})})
+            return box(Metadata=out)
+        if path == "/library/recentlyAdded":
+            return box(Metadata=[self._plex_movie(t, x, tok) for t, x in self.on_server["movie"].items()])
+        if m := re.fullmatch(r"/library/metadata/(\d+)(/allLeaves)?", path):
+            i = int(m[1])
+            if m[2]:
+                return box(Metadata=self._plex_eps(i, self.on_server["series"][i], tok))
+            return box(Metadata=[self._plex_movie(i, self.on_server["movie"][i], tok)])
+        return box()
+
+    def _plextv(self, host, method, path, q, body, req):
+        if path == "/api/v2/pins":
+            return {"id": 5, "code": "ABCD", "authToken": None}
+        if path.startswith("/api/v2/pins/"):
+            return {"id": 5, "code": "ABCD", "authToken": "tok-admin"}
+        if path == "/api/v2/user":
+            return {"username": "beispiel"}
+        return [{"provides": "server", "name": "Regal", "clientIdentifier": "maschine", "owned": True, "accessToken": req.headers["X-Plex-Token"],
+                 "connections": [{"uri": "http://plex:32400", "local": True}]}]
+
+    # ---- Jellyfin -------------------------------------------------------------------------------------------------
+    jelly_users = {"j1": ("Admin", "tok-admin", True), "j2": ("Lena", "tok-lena", False)}
+
+    def _jelly(self, host, method, path, q, body, req):
+        if path == "/System/Info/Public":
+            return {"ServerName": "Regal", "Version": "10.10.3", "Id": "jf"}
+        if path == "/Users/AuthenticateByName":
+            hit = next((i for i, (n, _, _) in self.jelly_users.items() if n.lower() == body["Username"].lower()), None)
+            if not hit or body["Pw"] != "geheim":
+                return httpx.Response(401, text="")
+            return {"User": {"Id": hit, "Name": self.jelly_users[hit][0], "Policy": {"IsAdministrator": self.jelly_users[hit][2]}},
+                    "AccessToken": f"jt-{hit}", "ServerId": "jf"}
+        if "jf-key" not in req.headers.get("Authorization", "") and "jt-" not in req.headers.get("Authorization", ""):
+            return httpx.Response(401, text="")
+        if path == "/Users":
+            return [{"Id": i, "Name": n, "Policy": {"IsAdministrator": a}} for i, (n, _, a) in self.jelly_users.items()]
+        if path == "/Library/Refresh":
+            self.sections_refreshed += 1
+            return httpx.Response(204)
+        if m := re.fullmatch(r"/Items/(\w+)", path):
+            if method == "DELETE":
+                self.deleted.append(("jellyfin", m[1]))
+                return httpx.Response(204)
+        if path == "/Items":
+            tok = self.jelly_users[q["userId"]][1]
+            types, out = q["includeItemTypes"], []
+
+            def streams(x):
+                return [{"Type": "Video", "Height": x["res"], "Width": x["res"] * 16 // 9}] + [
+                    {"Type": "Audio", "Language": CODES[y]} for y in x["langs"]]
+
+            def data(p, at):
+                return {"Played": bool(p), "PlayedPercentage": 100 if p else 0, **({"LastPlayedDate": iso(-at)} if at is not None else {})}
+
+            if "Movie" in types:
+                for t, x in self.on_server["movie"].items():
+                    if not x.get("jelly"):
+                        continue
+                    pm = self._plex_movie(t, x, tok)
+                    src = [{"Id": f"m{t}-{i}", "Size": md["Part"][0]["size"], "Path": md["Part"][0]["file"], "MediaStreams": streams(
+                        x if i == 0 else {**x, "res": 720})} for i, md in enumerate(pm["Media"])]
+                    out.append({"Id": f"m{t}", "Type": "Movie", "Name": pm["title"], "ProductionYear": pm["year"], "ProviderIds": {"Tmdb": str(t)},
+                                "DateCreated": datetime.fromtimestamp(x["added"], timezone.utc).isoformat(), "MediaSources": src,
+                                "UserData": data(tok in x["seen"], x["seen"].get(tok))})
+            if "Series" in types:
+                for t, x in self.on_server["series"].items():
+                    eps = self._plex_eps(t, x, tok)
+                    left = sum(not e.get("viewCount") for e in eps)
+                    s = self.known_shows[t]
+                    out.append({"Id": f"s{t}", "Type": "Series", "Name": s["title"], "ProductionYear": s["year"], "ProviderIds": {"Tvdb": str(t)},
+                                "RecursiveItemCount": len(eps), "DateCreated": datetime.fromtimestamp(x["added"], timezone.utc).isoformat(),
+                                "UserData": {**data(not left, x["seen"].get(tok)), "UnplayedItemCount": left}})
+            if "Episode" in types:
+                for t, x in self.on_server["series"].items():
+                    for e in self._plex_eps(t, x, tok):
+                        out.append({"Id": f"e{e['ratingKey']}", "Type": "Episode", "Name": e["title"], "SeriesId": f"s{t}", "IndexNumber": e["index"],
+                                    "ParentIndexNumber": e["parentIndex"], "MediaSources": [{"Id": f"e{e['ratingKey']}", "Size": 2 * GB,
+                                                                                            "MediaStreams": streams(x)}],
+                                    "UserData": data(e.get("viewCount"), x["seen"].get(tok, 3) if e.get("viewCount") else None)})
+            start, limit = int(q.get("startIndex", 0)), int(q.get("limit", 10**6))
+            return {"Items": out[start:start + limit], "TotalRecordCount": len(out)}
+        return None
+
+    # ---- TMDB -------------------------------------------------------------------------------------------------------
+    def _tmdb(self, host, method, path, q, body, req):
+        p = path.removeprefix("/3")
+        rec = lambda m: {"id": m["tmdbId"], "title": m["title"], "original_title": m["title"], "release_date": f"{m['year']}-05-01",  # noqa: E731
+                         "vote_average": 7.4, "vote_count": 800, "genre_ids": [35] if "Comedy" in m["genres"] else [53], "overview": m.get("overview", ""),
+                         "poster_path": None}
+        tv = lambda s: {"id": s["tmdbId"], "name": s["title"], "original_name": s["title"], "first_air_date": f"{s['year']}-01-01",  # noqa: E731
+                        "vote_average": 7.9, "vote_count": 600, "genre_ids": [35], "overview": s["overview"], "poster_path": None}
+        shows = {s["tmdbId"]: s for s in self.known_shows.values()}
+        if p == "/configuration":
+            return {"images": {}}
+        if p == "/search/movie":
+            return {"results": [rec(m) for m in self._hits(self.known_movies, q["query"])]}
+        if p == "/search/tv":
+            return {"results": [tv(s) for s in self._hits(self.known_shows, q["query"])]}
+        if p == "/search/multi":
+            return {"results": [{**rec(m), "media_type": "movie"} for m in self._hits(self.known_movies, q["query"])]
+                    + [{**tv(s), "media_type": "tv"} for s in self._hits(self.known_shows, q["query"])]}
+        if p == "/search/collection":
+            return {"results": [{"id": i, "name": n} for i, (n, _) in self.collections.items() if q["query"].lower().split()[0] in n.lower()]}
+        if m := re.fullmatch(r"/collection/(\d+)", p):
+            n, parts = self.collections[int(m[1])]
+            return {"id": int(m[1]), "name": n, "parts": [rec(self.known_movies[i]) for i in parts]}
+        if p in ("/discover/movie", "/trending/movie/week"):
+            top = int(q.get("with_runtime.lte") or 999)
+            return {"results": [rec(m) for m in self.known_movies.values() if m["tmdbId"] > 40 and m.get("runtime", 100) <= top
+                                and (q.get("with_genres") in (None, "") or ("Comedy" in m["genres"]) == ("35" in q["with_genres"].split("|")))]}
+        if p in ("/discover/tv", "/trending/tv/week"):
+            return {"results": [tv(s) for s in self.known_shows.values() if s["tvdbId"] > 80]}
+        if (m := re.fullmatch(r"/movie/(\d+)(/recommendations)?", p)) and int(m[1]) in self.known_movies:
+            x = self.known_movies[int(m[1])]
+            if m[2]:
+                return {"results": [rec(y) for y in self.known_movies.values() if y["tmdbId"] > 40]}
+            return {**rec(x), "original_language": "de", "runtime": x.get("runtime"), "belongs_to_collection": None}
+        if m := re.fullmatch(r"/tv/(\d+)(/external_ids|/recommendations|/season/\d+)?", p):
+            s = shows.get(int(m[1]))
+            if not s:
+                return None
+            if m[2] == "/external_ids":
+                return {"tvdb_id": s["tvdbId"]}
+            if m[2]:
+                return {"results": [], "episodes": []}
+            return {**tv(s), "original_language": "de", "seasons": [{"season_number": n, "episode_count": len(v)} for n, v in s["plan"].items()]}
+        if m := re.fullmatch(r"/find/(\d+)", p):
+            s = self.known_shows.get(int(m[1]))
+            return {"tv_results": [tv(s)] if s else []}
+        return {"results": []}
+
+
+class FakeAI:
+    """Answers with what the test (or the demo) prepared: a list of replies or a function (system, prompt) -> text."""
+
+    name, model = "openai", "gpt-6-luna"
+
+    def __init__(self, answer=None):
+        self.answer, self.asked = answer, []
+
+    async def complete(self, system, history, tools):
+        self.asked.append((system, history[-1].text))
+        out = self.answer(system, history[-1].text) if callable(self.answer) else self.answer.pop(0) if self.answer else "{}"
+        return Turn("assistant", text=out, usage={"input": 100, "output": 10})
+
+
+def config(data_dir, **kw) -> Config:
+    base = dict(data_dir=str(data_dir), sabnzbd_url="http://sab", sabnzbd_api_key="k", tmdb_api_key="k", plex_url="http://plex:32400",
+                chaptarr=ArrConfig("http://chaptarr", "k"), indexer_url="http://ix1", indexer_api_key="eins", update_repo="")
+    base.update(kw)
+    return Config("1:x", 1, {2}, LLMConfig("openai", "gpt-6-luna", "k"), ArrConfig("http://radarr", "k"), ArrConfig("http://sonarr", "k"), **base)
+
+
+class Phone:
+    """A front end that only remembers what it was told."""
+
+    name = "test"
+
+    def __init__(self):
+        self.said, self.boxes, self.sent_files = [], [], []
+
+    def reaches(self, uid):
+        return True
+
+    async def send(self, uid, text, rows, style):
+        self.said.append((uid, text, rows))
+
+    async def files(self, uid, files):
+        self.sent_files.append((uid, files))
+
+    async def outbox(self, uid, items):
+        self.boxes.append((uid, items))
