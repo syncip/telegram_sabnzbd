@@ -63,3 +63,18 @@ document.addEventListener("htmx:afterSwap", (e) => { if (e.detail.target.id === 
 document.addEventListener("htmx:afterRequest", (e) => {
   if (e.detail.elt.matches && e.detail.elt.matches("form[data-zu]")) e.detail.elt.closest("dialog").close();
 });
+// settings: the check brings the profiles and folders of the service along, the drop-downs offer them
+document.addEventListener("htmx:afterSwap", (e) => {
+  e.detail.target.querySelectorAll("datalist[data-fuer]").forEach((list) => {
+    const s = document.querySelector(`select[data-wahl][name="${list.dataset.fuer}"]`);
+    if (!s) return;
+    const now = s.value, values = [...list.children].map((o) => o.value);
+    const same = values.find((v) => v.toLowerCase() === now.toLowerCase());
+    const want = same || !now ? values : [now, ...values];
+    while (s.options.length > 1) s.remove(1);
+    want.forEach((v) => s.add(new Option(v, v)));
+    s.value = same || now;
+  });
+});
+// something was changed after "Nicht gespeichert": that answer is about the old values
+document.addEventListener("change", (e) => { const r = e.target.closest("form")?.querySelector("#ergebnis"); if (r) r.innerHTML = ""; });

@@ -793,7 +793,7 @@ def config(data_dir, **kw) -> Config:
     base = dict(data_dir=str(data_dir), sabnzbd_url="http://sab", sabnzbd_api_key="k", tmdb_api_key="k", plex_url="http://plex:32400",
                 chaptarr=ArrConfig("http://chaptarr", "k"), indexer_url="http://ix1", indexer_api_key="eins", update_repo="")
     base.update(kw)
-    return Config("1:x", 1, {2}, LLMConfig("openai", "gpt-6-luna", "k"), ArrConfig("http://radarr", "k"), ArrConfig("http://sonarr", "k"), **base)
+    return Config("1:x", base.pop("admin_id", 1), {2}, LLMConfig("openai", "gpt-6-luna", "k"), ArrConfig("http://radarr", "k"), ArrConfig("http://sonarr", "k"), **base)
 
 
 class Phone:

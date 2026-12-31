@@ -1,0 +1,5 @@
+<div class="card"><h2>{{ 'Dein Telegram' }}</h2>
+{% if linked %}<p><span class="b ok">verbunden</span></p><p class="sub">Wünsche und Meldungen gibt es auf beiden Wegen.</p>
+{% elif not bot %}<p class="sub">Verbinden geht, sobald der Bot läuft.</p><div><button type="button" hx-get="/ich/telegram" hx-target="closest .card" hx-swap="outerHTML">Noch einmal nachsehen</button></div>
+{% elif url %}<p>Öffne den Bot und tippe dort auf „Starten“. Der Link gilt 15 Minuten und nur für dich.</p><div><a class="btn main" href="{{ url }}" target="_blank" rel="noopener">@{{ bot }} öffnen</a></div><p class="sub" hx-get="/ich/telegram?wartet=1" hx-trigger="every 3s" hx-target="closest .card" hx-swap="outerHTML">Wartet auf dich. Diese Seite merkt es von allein.</p>
+{% else %}<p>Verbinde dein Telegram, dann kannst du auch dort wünschen und bekommst Meldungen aufs Handy.</p><div><button type="button" class="main" hx-post="/ich/telegram" hx-target="closest .card" hx-swap="outerHTML">Telegram verbinden</button></div>{% endif %}</div>

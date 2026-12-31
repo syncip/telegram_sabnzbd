@@ -1,1 +1,2 @@
-<span class="b {{ 'ok' if ok else 'bad' }}" style="white-space:normal">{{ text }}</span>
+<span class="b {{ {'ok': 'ok', 'warn': 'warn', 'bad': 'bad'}.get(check.state, '') }}" style="white-space:normal">{{ check.text }}</span>
+{% for name, values in check.lists.items() %}<datalist data-fuer="{{ name }}">{% for v in values %}<option value="{{ v }}">{% endfor %}</datalist>{% endfor %}

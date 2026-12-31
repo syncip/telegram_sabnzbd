@@ -1,0 +1,23 @@
+{% extends 'basis.html' %}
+{% macro feld(f) %}
+{% if f.kind == 'check' %}<label class="c"><input type="checkbox" name="{{ f.name }}" {% if now[f.name]|lower not in ('0','false','nein','aus','off','no') %}checked{% endif %}>{{ f.label }}</label>
+{% elif f.kind == 'select' %}<label class="f">{{ f.label }}<select name="{{ f.name }}">{% for k, v in f.options %}<option value="{{ k }}" {% if now[f.name]|lower == k|lower %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>{% if f.hint %}<span class="sub">{{ f.hint }}</span>{% endif %}</label>
+{% elif f.kind == 'choice' %}<label class="f">{{ f.label }}<select name="{{ f.name }}" data-wahl><option value="">Standard: {{ f.hint }}</option>{% set cur = now[f.name] %}{% if cur %}<option value="{{ cur }}" selected>{{ cur }}</option>{% endif %}{% for v in lists.get(f.name, []) if v|lower != cur|lower %}<option value="{{ v }}">{{ v }}</option>{% endfor %}</select></label>
+{% elif f.kind == 'key' %}<div class="tight"><label class="f">{{ f.label }}<input type="password" name="{{ f.name }}" autocomplete="new-password" placeholder="{{ 'gespeichert, zum Ändern neu eintragen' if settings.has(f.name) else '' }}">{% if f.hint %}<span class="sub">{{ f.hint }}</span>{% endif %}</label>{% if settings.has(f.name) and not settings.from_env(f.name) %}<label class="c small"><input type="checkbox" name="weg_{{ f.name }}">Gespeicherten Schlüssel entfernen</label>{% endif %}</div>
+{% else %}<label class="f">{{ f.label }}<input name="{{ f.name }}" value="{{ now[f.name] }}" {% if f.kind == 'number' %}inputmode="numeric" style="max-width:140px"{% endif %} {% if f.name == 'LLM_MODEL' %}placeholder="{{ models.get(now['LLM_PROVIDER'], '') }}"{% endif %}>{% if f.hint %}<span class="sub">{{ f.hint }}</span>{% endif %}</label>{% endif %}
+{% endmacro %}
+{% block main %}
+<div class="head"><div>{% if step %}<p>Schritt {{ step }} von {{ steps }}</p>{% else %}<p><a href="/einstellungen">Einstellungen</a></p>{% endif %}<h1>{{ g.title }}</h1><p>{{ g.text }}</p></div></div>
+{% if step %}<div class="bar thin" role="progressbar" aria-label="Einrichtung" aria-valuenow="{{ step }}" aria-valuemin="0" aria-valuemax="{{ steps }}"><i style="width:{{ 100 * step // steps }}%"></i></div>{% endif %}
+{% if step == 1 and not saved %}<div class="card good"><p><strong>Dein Admin-Konto ist angelegt.</strong> Jetzt kommen deine Programme. Sobald Adresse und Schlüssel eingetragen sind, wird die Verbindung geprüft.</p></div>{% endif %}
+{% if saved %}<div class="card good"><p><strong>Gespeichert.</strong> Die Einstellungen gelten ab jetzt.</p></div>{% endif %}
+{% if g.key == 'telegram' and telegram_error %}<div class="card warn"><p>{{ telegram_error }}</p></div>{% endif %}
+<div class="grid2"><form class="card" hx-post="/einstellungen/{{ g.key }}{{ '?neu=1' if step }}" hx-target="#ergebnis" hx-disabled-elt="find button.main" hx-disinherit="hx-disabled-elt" autocomplete="off">
+{% for f in g.fields if not f.more %}{{ feld(f) }}{% endfor %}
+{% if g.test %}<div class="pruefung" role="status" hx-post="/einstellungen/{{ g.key }}/test" hx-trigger="load, change from:closest form delay:300ms" hx-include="closest form" hx-target="find .test" hx-sync="this:replace"><span class="wait sub">Verbindung wird geprüft …</span><div class="test"></div></div>{% endif %}
+{% for f in g.fields if f.more %}{% if loop.first %}<details><summary>Weitere Einstellungen</summary><div class="stack" style="margin-top:12px">{% endif %}{{ feld(f) }}{% if loop.last %}</div></details>{% endif %}{% endfor %}
+<div id="ergebnis"></div>
+<div class="row"><button class="main">{{ 'Speichern und weiter' if step else 'Speichern' }}<span class="wait"> …</span></button>{% if g.test %}<button type="button" hx-post="/einstellungen/{{ g.key }}/test" hx-include="closest form" hx-vals='{"frisch":"1"}' hx-target="previous .test" hx-disabled-elt="this">Neu prüfen<span class="wait"> …</span></button>{% endif %}{% if step %}<a class="btn" href="{{ after }}">{{ 'Weiter' if saved else 'Überspringen' }}</a>{% endif %}</div></form>
+{% if g.key == 'medien' %}<div id="plex" hx-get="/ich/plex" hx-trigger="load" hx-target="this"></div>{% endif %}
+{% if g.key == 'telegram' %}<div hx-get="/ich/telegram" hx-trigger="load" hx-target="this"></div>{% endif %}</div>
+{% endblock %}

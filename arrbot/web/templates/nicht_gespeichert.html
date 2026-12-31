@@ -1,0 +1,1 @@
+<div class="card bad" role="alert"><p><strong>Nicht gespeichert.</strong> {{ check.text }}</p><div><button type="button" class="small-btn" hx-post="/einstellungen/{{ g.key }}{{ '?neu=1' if neu == '1' }}" hx-include="closest form" hx-vals='{"trotzdem":"1"}' hx-target="#ergebnis" hx-disabled-elt="this">Trotzdem speichern<span class="wait"> …</span></button></div></div>

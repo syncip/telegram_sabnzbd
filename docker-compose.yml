@@ -42,7 +42,7 @@ services:
       # --- Telegram (optional: ohne Token läuft nur die Webseite) ---------------
       # Token von @BotFather
       TELEGRAM_BOT_TOKEN: ""
-      # Deine Telegram-ID (z. B. über @userinfobot). Du bist Admin: du gibst andere Nutzer
+      # Mit Webseite nicht nötig: dort verbindest du Telegram per Knopf. Deine Telegram-ID (z. B. über @userinfobot). Du bist Admin: du gibst andere Nutzer
       # im Bot per Button frei, sperrst sie und setzt Limits (/nutzer, /limit).
       ADMIN_USER_ID: ""
       # Optional: weitere Nutzer, die sofort freigeschaltet sind, kommagetrennt ("12345,67890").

@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from starlette.exceptions import HTTPException
 
-from ..config import DEFAULT_MODELS, WEB_ADMIN, load_config, parse_plan
+from ..config import DEFAULT_MODELS, KEY_VARS, WEB_ADMIN, load_config, parse_plan
 from ..core.accounts import LoginError
 from ..core.settings import FIELDS, GROUPS
 from ..core.users import AI_KEYS, BLOCKED, LIMIT_KEYS, PENDING, PERMS, USER, limit_text
 from ..sources.arr import ArrError
+from ..sources.plex import PlexError
 from . import front, probe
-from .account import quota
+from .account import START, quota
 from .server import Ctx, admin
 
 log = logging.getLogger(__name__)
@@ -183,34 +187,87 @@ async def say(c: Ctx = Depends(admin)) -> Response:
 
 
 # ---- settings -----------------------------------------------------------------------------------------------------------------
+FRESH = {"ki": 3600}  # seconds a result may be shown again; every question to the AI costs a little
+SOUND_UNKNOWN = "nicht festgelegt"
+
+
 @router.get("/einstellungen")
-async def settings(c: Ctx = Depends(admin), neu: str = "") -> Response:
-    lists: dict[str, list[str]] = {}
-    for prefix, svc in (("RADARR", c.hub.radarr), ("SONARR", c.hub.sonarr)):
-        if svc is None:
-            continue
-        try:
-            lists[f"{prefix}_QUALITY_PROFILE"] = [p["name"] for p in await svc.quality_profiles()]
-            lists[f"{prefix}_ROOT_FOLDER"] = [r["path"] for r in await svc.root_folders()]
-        except ArrError as e:
-            log.info("Einstellungen: %s", e)
+async def settings(c: Ctx = Depends(admin), fertig: str = "") -> Response:
     profiles = []
     for kind, svc in (("Filme", c.hub.radarr), ("Serien", c.hub.sonarr)):
         try:
             for p in await svc.quality_profiles() if svc else []:
                 profiles.append({"name": p["name"], "for": kind, "res": c.view.max_res(p), "sound": front_sound(p)})
-        except ArrError:
-            pass
-    return c.page("einstellungen.html", "einstellungen", "Einstellungen", groups=GROUPS, settings=c.site.settings, lists=lists, profiles=profiles,
-                  problems=c.hub.cfg.gaps + c.hub.cfg.problems, telegram_error=c.site.telegram_error, neu=neu == "1", has_ai=c.hub.has_ai,
-                  models=DEFAULT_MODELS)
+        except ArrError as e:
+            log.info("Einstellungen: %s", e)
+    ix = [x for x in c.hub.indexer.all() if x.enabled]
+    return c.page("einstellungen.html", "einstellungen", "Einstellungen", groups=GROUPS, profiles=profiles, indexers=len(ix),
+                  problems=c.hub.cfg.problems, telegram_error=c.site.telegram_error, fertig=fertig == "1", has_ai=c.hub.has_ai)
+
+
+@router.post("/einstellungen/pruefen")
+async def check_all(c: Ctx = Depends(admin)) -> Response:
+    c.site.checks.clear()
+    return c.note("Alle Verbindungen werden geprüft.", refresh="pruefen")
+
+
+@router.get("/einstellungen/{key}")
+async def setting(key: str, c: Ctx = Depends(admin), neu: str = "", ok: str = "") -> Response:
+    g, s = group_of(key), c.site.settings
+    now = {f.name: s.get(f.name) for f in g.fields if not f.secret}
+    if key == "telegram":  # also switched in Telegram (/meldungen)
+        now["ADMIN_NOTICES"] = "ruhig" if c.hub.inbox.quiet else "alles"
+    known = c.site.checks.get(key)
+    step = START.index(key) + 1 if neu == "1" and key in START else 0
+    return c.page("einstellung.html", "einstellungen", g.title, g=g, settings=s, now=now, lists=known[2].lists if known else {}, models=DEFAULT_MODELS,
+                  step=step, steps=len(START), after=next_step(key) if step else "", saved=ok == "1", telegram_error=c.site.telegram_error)
+
+
+def next_step(key: str) -> str:
+    i = START.index(key) + 1
+    return f"/einstellungen/{START[i]}?neu=1" if i < len(START) else "/einstellungen?fertig=1"
+
+
+@router.get("/einstellungen/{key}/stand")
+async def state(key: str, c: Ctx = Depends(admin)) -> Response:
+    """The saved values, for the list."""
+    return c.html("test.html", check=await checked(c, group_of(key), c.site.settings.merged()))
+
+
+async def checked(c: Ctx, g: Any, values: dict[str, str], fresh: bool = False) -> probe.Check:
+    if not g.test:
+        raise HTTPException(404, "Hier gibt es nichts zu testen.")
+    mark = hashlib.sha256(json.dumps([values.get(f.name, "") for f in g.fields] + [values.get(v, "") for v in KEY_VARS.values()]).encode()).hexdigest()
+    old = c.site.checks.get(g.key)
+    if old and old[1] == mark and not fresh and old[2].state == "ok" and time.monotonic() - old[0] < FRESH.get(g.key, 0):
+        res = old[2]
+    else:
+        res = await probe.probe(g, values)
+        c.site.checks[g.key] = (time.monotonic(), mark, res)
+    if g.key == "medien":
+        res = await with_plex(c, res)
+    return res
+
+
+async def with_plex(c: Ctx, res: probe.Check) -> probe.Check:
+    """Plex is mostly found through an account, not through an address."""
+    acc = c.hub.plex_store.get(c.uid) or next(iter(c.hub.plex_store.all()), None)
+    if acc is None:
+        return res
+    try:
+        await c.hub.plex_client.sections(acc)
+        text, good = f"Plex-Konto {acc.username} ist verbunden.", True
+    except PlexError as e:
+        text, good = f"Plex-Konto {acc.username}: {e}", False
+    first = "" if res.state == "leer" else res.text + " "
+    return probe.Check("bad" if not good or res.state == "bad" else "ok", first + text)
 
 
 def front_sound(p: dict) -> str:
     from ..core.profilepick import ANY, SOUNDS, sound_of
 
     s = sound_of(p)
-    return "nicht festgelegt" if s == ANY else SOUNDS[s]
+    return SOUND_UNKNOWN if s == ANY else SOUNDS[s]
 
 
 async def form_values(c: Ctx, group: Any) -> dict[str, str]:
@@ -234,6 +291,8 @@ async def form_values(c: Ctx, group: Any) -> dict[str, str]:
         elif x.kind == "number":
             if raw and not raw.isdigit():
                 raise ArrError(f"{x.label}: Bitte eine ganze Zahl eintragen.")
+            if raw and int(raw) < x.least:
+                raise ArrError(f"{x.label}: mindestens {x.least}.")
             out[x.name] = raw
         elif x.kind == "select":
             if raw in dict(x.options):
@@ -252,27 +311,36 @@ def group_of(key: str) -> Any:
 
 
 @router.post("/einstellungen/{key}")
-async def save(key: str, c: Ctx = Depends(admin)) -> Response:
-    values = await form_values(c, group_of(key))
+async def save(key: str, c: Ctx = Depends(admin), neu: str = "") -> Response:
+    """First ask the service, then save. What does not work is only saved when the admin insists."""
+    g, form = group_of(key), await c.form()
+    values = await form_values(c, g)
     try:
         parse_plan(values.get("SEARCH_PLAN"))
     except ValueError as e:
         raise ArrError(str(e)) from None
+    merged = {**c.site.settings.merged(), **values}
     before = set(load_config(c.site.settings.merged(), lenient=True).problems)
-    new = [p for p in load_config({**c.site.settings.merged(), **values}, lenient=True).problems if p not in before]
+    new = [p for p in load_config(merged, lenient=True).problems if p not in before]
     if new:
         raise ArrError(new[0])
-    if not c.site.settings.save(values):
-        return c.note("Es hat sich nichts geändert.")
-    log.info("Einstellungen gespeichert: %s", key)
-    c.site.restart()
-    return c.html("gespeichert.html")
+    if g.test:
+        res = await checked(c, g, merged)
+        if res.state == "bad" and "trotzdem" not in form:
+            return c.html("nicht_gespeichert.html", g=g, check=res, neu=neu)
+    if "ADMIN_NOTICES" in form:
+        c.hub.inbox.set_quiet(form.get("ADMIN_NOTICES") != "alles")
+    changed = c.site.settings.save(values)
+    if changed:
+        log.info("Einstellungen gespeichert: %s (%s)", key, ", ".join(changed))
+        await c.site.restarted(c.hub)
+    if neu == "1" and key in START:
+        return c.go(f"/einstellungen/{key}?neu=1&ok=1" if key == "telegram" and "TELEGRAM_BOT_TOKEN" in changed else next_step(key))
+    return c.go(f"/einstellungen/{key}?ok=1")
 
 
 @router.post("/einstellungen/{key}/test")
 async def test(key: str, c: Ctx = Depends(admin)) -> Response:
+    """While typing: the values of the form, nothing is saved."""
     g = group_of(key)
-    if not g.test:
-        raise HTTPException(404, "Hier gibt es nichts zu testen.")
-    ok, text = await probe.probe(g.test, {**c.site.settings.merged(), **await form_values(c, g)})
-    return c.html("test.html", ok=ok, text=text)
+    return c.html("test.html", check=await checked(c, g, {**c.site.settings.merged(), **await form_values(c, g)}, "frisch" in await c.form()))

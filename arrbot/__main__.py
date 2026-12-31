@@ -4,6 +4,7 @@ With the web page on, settings can change while it runs: the hub and the bot the
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import os
 import signal
@@ -34,7 +35,8 @@ def setup_logging() -> None:
     except OSError as e:
         print(f"Log-Datei nicht möglich: {e}", flush=True)
     logging.basicConfig(level=level, format=FORMAT, handlers=handlers, force=True)
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # hides the bot token in URLs
+    for name in ("httpx", "httpcore", "telegram"):  # hides the bot token in URLs and keys in headers
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 async def run(cfg) -> None:
@@ -57,7 +59,12 @@ async def run(cfg) -> None:
 # ---- with the web page ------------------------------------------------------------------------------------------
 async def telegram(hub: Hub, app, site) -> None:
     """The bot next to the web page: Telegram being unreachable or a wrong token must not stop the page."""
-    from telegram.error import InvalidToken, TelegramError
+    from telegram.error import Conflict, InvalidToken, TelegramError
+
+    def trouble(e: TelegramError) -> None:
+        if isinstance(e, Conflict):
+            site.telegram_error = "Ein zweites Programm benutzt denselben Bot (läuft der alte Container noch?). Nur eines von beiden bekommt die Nachrichten."
+        log.warning("Telegram: %s", e)
 
     wait = 15
     while True:
@@ -65,7 +72,7 @@ async def telegram(hub: Hub, app, site) -> None:
             await app.initialize()
             await app.post_init(app)
             await app.start()
-            await app.updater.start_polling(allowed_updates=["message", "callback_query"])
+            await app.updater.start_polling(allowed_updates=["message", "callback_query"], error_callback=trouble)
             site.telegram_error = ""
             log.info("Telegram-Bot läuft")
             await asyncio.Event().wait()
@@ -91,7 +98,11 @@ async def _close(app) -> None:
 async def services(site, data_dir: str) -> None:
     """One life of the hub: until the settings change."""
     cfg = load_config({**site.settings.merged(), "DATA_DIR": data_dir}, lenient=True)
+    level = site.settings.get("LOG_LEVEL").upper()
+    logging.getLogger().setLevel(level if level in ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO")
     before = site.db.get("admin_id")
+    if before and cfg.admin_id == WEB_ADMIN:  # no Telegram id in the settings: the owner of the first account stays the admin
+        cfg = dataclasses.replace(cfg, admin_id=before)
     if before == WEB_ADMIN and cfg.admin_id != WEB_ADMIN:  # the Telegram id came later
         site.moves.append((before, cfg.admin_id))
     while site.moves:
@@ -101,6 +112,8 @@ async def services(site, data_dir: str) -> None:
             await asyncio.to_thread(rekey, cfg.data_dir, old, new)
         finally:
             site.db = Database(cfg.data_dir)
+        if old == cfg.admin_id:  # the admin connected Telegram
+            cfg = dataclasses.replace(cfg, admin_id=new)
     site.db.set("admin_id", cfg.admin_id)
     for p in cfg.problems:
         log.warning("Einstellungen: %s", p)

@@ -50,9 +50,13 @@ JSON stores plus `data/profiles.db` (as before) and `data/zentrale.db` (`core/db
 - A new page: route module with `router`, register it in `server.py` (`for part in …`), `NAV`, templates, `ADMIN_PAGES` in `tests/test_web.py`.
 - htmx: `body` sets `hx-target="#hinweis"`. Everything that refreshes itself needs `hx-target="this"`. `Ctx.note(…, refresh="neu")`
   fires `neu` on `body`.
+- A new setting: `Field` in `core/settings.py` (`more=True` = folded away), read it in `config.load_config`, add it to `docker-compose.yml`;
+  `tests/test_settings.py` checks that all three agree. Services: test in `web/probe.py`, runs while typing and before saving.
+- The first account is the admin: its id is `admin_id` in `data/zentrale.db`. Telegram is connected by a link (`Site.telegram_code`,
+  `Site.link_telegram`, `on_link` in `bot/app.py`), then `core/rekey.py` moves the user to the Telegram id during a restart.
 - No inline scripts (CSP); behaviour goes into `static/app.js` through `data-*`.
 - Nothing is deleted that was not in a list before; protections are checked again right before deleting.
-- Look at it: `python -m tests.demo` (invented household, `tests/fakeworld.py`).
+- Look at it: `python -m tests.demo` (invented household, `tests/fakeworld.py`); `python -m tests.demo 8766 leer` = first start.
 
 ## Where things live
 

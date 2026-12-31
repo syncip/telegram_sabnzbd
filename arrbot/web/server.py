@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -23,7 +25,7 @@ from ..core.db import Database
 from ..core.hub import Hub
 from ..core.overview import Overview, res_label
 from ..core.settings import Settings
-from ..core.users import quality_label
+from ..core.users import BLOCKED, quality_label
 from ..sources.arr import ArrError
 from ..sources.plex import PlexError
 from ..sources.sabnzbd import SabError
@@ -34,6 +36,7 @@ log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 COOKIE = "mz"
 MAX_BODY = 1_000_000
+LINK_MINUTES = 15
 CSP = ("default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 NAV = (("/", "uebersicht", "Übersicht", False), ("/wuensche", "wuensche", "Wünsche", False),
@@ -80,7 +83,10 @@ class Site:
         self.view: Overview | None = None
         self.changed = asyncio.Event()  # settings saved: the main loop restarts the hub
         self.telegram_error = ""  # why the bot is not running
+        self.links: dict[str, tuple[int, float]] = {}  # code -> (uid, valid until)
         self.start_error = ""
+        self.patience = 20.0  # seconds a request waits for the new hub after saving
+        self.checks: dict[str, tuple[float, str, Any]] = {}  # settings group -> (when, fingerprint of the values, probe.Check)
         self.moves: list[tuple[int, int]] = []  # users that get a Telegram id, done while the hub is stopped
 
     @property
@@ -93,9 +99,46 @@ class Site:
         """A hub is there: the web page becomes one of its front ends."""
         hub.fronts.append(front.WebFront(hub, hub.accounts))
         self.hub, self.view = hub, Overview(hub)
+        hub.on_link = self.link_telegram
 
     def restart(self) -> None:
         self.changed.set()
+
+    async def restarted(self, old: Hub) -> None:
+        """Restart and wait until the new hub is there, so that the next page works at once."""
+        self.restart()
+        until = asyncio.get_running_loop().time() + self.patience
+        while self.hub in (None, old) and asyncio.get_running_loop().time() < until and not self.start_error:
+            await asyncio.sleep(0.05)
+
+    # ---- connecting Telegram: a link to the bot with a code that belongs to a user of the page ---------------------------
+    @property
+    def bot_name(self) -> str:
+        """Without @; empty while the bot is not running."""
+        try:
+            return self.hub.telegram.username if self.hub is not None and self.hub.telegram is not None else ""
+        except RuntimeError:  # not connected yet
+            return ""
+
+    def telegram_code(self, uid: int) -> str:
+        code = secrets.token_urlsafe(18)
+        self.links = {k: v for k, v in self.links.items() if v[0] != uid and v[1] > time.monotonic()}
+        self.links[code] = (uid, time.monotonic() + LINK_MINUTES * 60)
+        return code
+
+    def link_telegram(self, code: str, tg: int) -> str | None:
+        """The bot got the code from the Telegram user tg. Returns the answer, None = no such code."""
+        uid, until = self.links.pop(code, (0, 0.0))
+        if self.hub is None or until < time.monotonic():
+            return None
+        users = self.hub.users
+        if users.role(tg) == BLOCKED or not users.is_allowed(uid):
+            return "Das geht nicht. Frag den Admin."
+        if users.is_allowed(tg):
+            return f"Dieses Telegram gehört schon zu {users.name(tg)}."
+        self.moves.append((uid, tg))
+        asyncio.get_running_loop().call_later(1.0, self.restart)  # the answer goes out first
+        return f"Verbunden mit {users.name(uid)}. Ich bin gleich für dich da."
 
 
 class Busy(Exception):

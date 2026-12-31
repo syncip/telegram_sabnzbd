@@ -216,7 +216,7 @@ class UserStore:
 
     def set_role(self, uid: int, role: str, name: str = "") -> User:
         if uid == self.admin_id and role != ADMIN:
-            raise ValueError("Der Haupt-Admin (ADMIN_USER_ID) kann nicht geändert werden.")
+            raise ValueError("Der Haupt-Admin kann nicht geändert werden.")
         old = self.role(uid)
         u = self._ensure(uid, role, name)
         self.save()
@@ -226,7 +226,7 @@ class UserStore:
 
     def remove(self, uid: int) -> User | None:
         if uid == self.admin_id:
-            raise ValueError("Der Haupt-Admin (ADMIN_USER_ID) kann nicht entfernt werden.")
+            raise ValueError("Der Haupt-Admin kann nicht entfernt werden.")
         u = self.users.pop(uid, None)
         self.save()
         if u and self.on_remove:

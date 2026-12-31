@@ -108,6 +108,7 @@ class Hub:
         self.tz = tz = ZoneInfo(cfg.timezone)
         self.fronts: list[Front] = []
         self.telegram: Any = None  # the Telegram bot object, only for the health check
+        self.on_link: Any = None  # (code, Telegram id) -> answer, set by the web page
         self.clock = Clock(tz)
         self.background: set[asyncio.Task] = set()  # keeps running Plex links alive
         self.store = Store(cfg.data_dir)

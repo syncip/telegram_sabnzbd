@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from starlette.exceptions import HTTPException
 
+from ..config import WEB_ADMIN
 from ..core import notify
 from ..core.accounts import SESSION_DAYS, LoginError
 from ..core.settings import GROUPS
@@ -21,7 +22,7 @@ from .server import COOKIE, Busy, Ctx, ctx
 log = logging.getLogger(__name__)
 router = APIRouter()
 
-START = ("ki", "radarr", "sonarr", "sab", "medien", "tmdb", "telegram")  # groups of the first set-up
+START = ("radarr", "sonarr", "sab", "ki", "tmdb", "medien", "telegram")  # steps of the first set-up
 
 
 def secure(request: Request) -> bool:
@@ -112,7 +113,7 @@ async def setup(request: Request) -> Response:
             await f.send(uid, "Für die Webseite der Medienzentrale wurde gerade dein Admin-Konto angelegt. "
                               "Warst du das nicht? Dann beende den Container und lösche data/zentrale.db.", None, "plain")
     token = site.accounts.start(uid)
-    return with_session(request, RedirectResponse("/einstellungen?neu=1", 303), token)
+    return with_session(request, RedirectResponse("/einstellungen/radarr?neu=1", 303), token)
 
 
 # ---- invitation ---------------------------------------------------------------------------------------------------
@@ -218,7 +219,7 @@ async def me(c: Ctx = Depends(ctx)) -> Response:
 def me_data(c: Ctx) -> dict:
     return {"plex": c.hub.plex_store.get(c.uid), "jelly": c.hub.servers.jelly_of(c.uid), "has_jelly": c.hub.jelly is not None, "login": c.site.accounts.login_of(c.uid), "quota": quota(c, c.uid),
             "kinds": NOTICES, "wants": notify.prefs(c.hub.store, c.uid),
-            "cap": c.tools.max_quality(c.uid), "has_plex": True, "user": c.users.users[c.uid],
+            "cap": c.tools.max_quality(c.uid), "has_plex": True, "has_telegram": c.hub.telegram is not None, "user": c.users.users[c.uid],
             "new_off": c.hub.plex_store.get_meta(f"new_off:{c.uid}") == "1"}
 
 
@@ -245,6 +246,27 @@ async def me_password(c: Ctx = Depends(ctx)) -> Response:
     except LoginError as e:
         return c.note(str(e), False)
     return with_session(c.request, c.go("/ich"), c.site.accounts.start(c.uid))  # the other devices are logged out
+
+
+@router.get("/ich/plex")
+async def plex_card(c: Ctx = Depends(ctx)) -> Response:
+    return c.html("ich_plex.html", code="", plex=c.hub.plex_store.get(c.uid), error="")
+
+
+# ---- Telegram: a link to the bot, the bot reports back ------------------------------------------------------------------
+@router.get("/ich/telegram")
+async def telegram_card(c: Ctx = Depends(ctx), wartet: str = "") -> Response:
+    linked = c.uid < WEB_ADMIN
+    if wartet and not linked:
+        return Response(status_code=204)  # still waiting: the card stays as it is
+    return c.html("ich_telegram.html", linked=linked, url="", bot=c.site.bot_name)
+
+
+@router.post("/ich/telegram")
+async def telegram_link(c: Ctx = Depends(ctx)) -> Response:
+    if c.uid >= WEB_ADMIN and c.site.bot_name:
+        return c.html("ich_telegram.html", linked=False, bot=c.site.bot_name, url=f"https://t.me/{c.site.bot_name}?start={c.site.telegram_code(c.uid)}")
+    return await telegram_card(c)
 
 
 @router.post("/ich/plex")

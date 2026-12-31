@@ -219,8 +219,8 @@ def load_config(env: Mapping[str, str] | None = None, lenient: bool = False) -> 
     elif len(allowed) == 1:
         admin_id = next(iter(allowed))  # older setups: the single allowed user becomes admin
     else:
-        admin_id = WEB_ADMIN
-        if not lenient or _env("TELEGRAM_BOT_TOKEN"):
+        admin_id = WEB_ADMIN  # with the web page: whoever creates the first account (see __main__.services)
+        if not lenient:
             _env.fail("ADMIN_USER_ID fehlt. Trag deine Telegram-ID ein (z. B. über @userinfobot herausfinden). "
                       "Weitere Nutzer gibst du dann im Bot frei.")
 

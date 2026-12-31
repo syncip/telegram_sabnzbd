@@ -22,10 +22,12 @@ log = logging.getLogger(__name__)
 class Field:
     name: str
     label: str
-    kind: str = "text"  # text | url | key | number | check | select
+    kind: str = "text"  # text | url | key | number | check | select | choice (offered by the service)
     hint: str = ""
     default: str = ""
     options: tuple[tuple[str, str], ...] = ()
+    more: bool = False  # rarely needed: folded away
+    least: int = 0  # number: smallest value (0 stays allowed where it means "off")
 
     @property
     def secret(self) -> bool:
@@ -39,7 +41,10 @@ class Group:
     text: str
     fields: tuple[Field, ...]
     test: str = ""  # name of the connection test
+    needs: tuple[str, ...] = ()  # without these the service is not set up
 
+
+LEVELS = (("", "Standard"), ("none", "gar nicht"), ("low", "wenig"), ("medium", "mittel"), ("high", "viel"))
 
 GROUPS = (
     Group("ki", "KI", "Versteht Wünsche, schlägt vor, baut Profile und Regeln", (
@@ -47,52 +52,82 @@ GROUPS = (
         Field("LLM_API_KEY", "API-Schlüssel", "key"),
         Field("LLM_MODEL", "Modell", hint="leer = Standard des Anbieters"),
         Field("LLM_BASE_URL", "Adresse eines eigenen Servers", "url", hint="nur für OpenAI-kompatible Server, z. B. http://ollama:11434/v1"),
+        Field("LLM_REASONING", "Nachdenken vor der Antwort", "select", options=LEVELS, more=True, hint="nur OpenAI"),
+        Field("LLM_API", "Schnittstelle", "select", options=(("", "automatisch"), ("responses", "Responses"), ("chat", "Chat Completions")), more=True,
+              hint="nur OpenAI"),
+        Field("RECIPE_MODEL", "Modell für neue Werkzeuge", more=True, hint="leer = passend zum Anbieter"),
+        Field("RECIPE_REASONING", "Nachdenken beim Bau neuer Werkzeuge", "select", options=LEVELS, more=True),
+        Field("LISTEN_API_KEY", "OpenAI-Schlüssel für die Spracherkennung", "key", more=True, hint="leer = der Schlüssel oben, wenn der Anbieter OpenAI ist"),
     ), "ki"),
     Group("radarr", "Radarr", "Sucht, lädt und sortiert Filme ein", (
         Field("RADARR_URL", "Adresse", "url", hint="z. B. http://192.168.1.10:7878"),
         Field("RADARR_API_KEY", "API-Schlüssel", "key", hint="Radarr → Settings → General"),
-        Field("RADARR_QUALITY_PROFILE", "Standardprofil", hint="leer = das erste Profil"),
-        Field("RADARR_ROOT_FOLDER", "Ordner für Filme", hint="leer = der erste Ordner"),
-    ), "radarr"),
+        Field("RADARR_QUALITY_PROFILE", "Standardprofil", "choice", hint="das erste Profil"),
+        Field("RADARR_ROOT_FOLDER", "Ordner für Filme", "choice", hint="der erste Ordner"),
+        Field("RADARR_MINIMUM_AVAILABILITY", "Filme suchen ab", "select", options=(("released", "Erscheinen fürs Heimkino"), ("inCinemas", "Kinostart"),
+              ("announced", "Ankündigung")), default="released", more=True),
+    ), "radarr", ("RADARR_URL", "RADARR_API_KEY")),
     Group("sonarr", "Sonarr", "Sucht, lädt und sortiert Serien ein", (
         Field("SONARR_URL", "Adresse", "url", hint="z. B. http://192.168.1.10:8989"),
         Field("SONARR_API_KEY", "API-Schlüssel", "key", hint="Sonarr → Settings → General"),
-        Field("SONARR_QUALITY_PROFILE", "Standardprofil", hint="leer = das erste Profil"),
-        Field("SONARR_ROOT_FOLDER", "Ordner für Serien", hint="leer = der erste Ordner"),
-    ), "sonarr"),
+        Field("SONARR_QUALITY_PROFILE", "Standardprofil", "choice", hint="das erste Profil"),
+        Field("SONARR_ROOT_FOLDER", "Ordner für Serien", "choice", hint="der erste Ordner"),
+    ), "sonarr", ("SONARR_URL", "SONARR_API_KEY")),
     Group("sab", "SABnzbd", "Lädt, prüft und entpackt", (
         Field("SABNZBD_URL", "Adresse", "url", hint="z. B. http://192.168.1.10:8080"),
         Field("SABNZBD_API_KEY", "API-Schlüssel", "key", hint="SABnzbd → Config → General"),
-    ), "sab"),
+    ), "sab", ("SABNZBD_URL", "SABNZBD_API_KEY")),
     Group("medien", "Plex und Jellyfin", "Zeigt, was wirklich da ist und was gesehen wurde. Sein Konto verbindet jeder Nutzer selbst.", (
         Field("PLEX_URL", "Adresse von Plex", "url", hint="leer = automatisch finden"),
         Field("JELLYFIN_URL", "Adresse von Jellyfin", "url", hint="z. B. http://192.168.1.10:8096"),
         Field("JELLYFIN_API_KEY", "API-Schlüssel von Jellyfin", "key", hint="Jellyfin → Übersicht → API-Schlüssel"),
+        Field("MEDIA_PATHS", "Pfade der Medien", more=True, hint="nur fürs Reinhören: Pfad in Radarr/Sonarr = Pfad hier, z. B. /tv=/media/tv;/movies=/media/movies"),
     ), "medien"),
     Group("tmdb", "TMDB", "Deutsche Titel, Termine und Vorschläge, kostenlos", (
         Field("TMDB_API_KEY", "API-Schlüssel", "key", hint="themoviedb.org → Einstellungen → API"),
-    ), "tmdb"),
+    ), "tmdb", ("TMDB_API_KEY",)),
     Group("chaptarr", "Chaptarr", "Bücher und Hörbücher", (
         Field("CHAPTARR_URL", "Adresse", "url"),
         Field("CHAPTARR_API_KEY", "API-Schlüssel", "key"),
-        Field("CHAPTARR_ROOT_FOLDER", "Ordner für Bücher", hint="leer = Standard in Chaptarr"),
-        Field("BOOK_PATHS", "Pfade der Bücher", hint="Pfad in Chaptarr = Pfad hier, z. B. /media=/books"),
-    ), "chaptarr"),
+        Field("CHAPTARR_ROOT_FOLDER", "Ordner für Bücher", "choice", hint="der Standard in Chaptarr"),
+        Field("BOOK_PATHS", "Pfade der Bücher", more=True, hint="Pfad in Chaptarr = Pfad hier, z. B. /media=/books"),
+        Field("BOOK_MAX_MB", "Größte Datei für den Chat (MB)", "number", default="50", more=True, least=1),
+    ), "chaptarr", ("CHAPTARR_URL", "CHAPTARR_API_KEY")),
     Group("telegram", "Telegram", "Bot und Webseite zeigen dieselben Wünsche", (
         Field("TELEGRAM", "Telegram-Bot läuft mit", "check", default="1"),
         Field("TELEGRAM_BOT_TOKEN", "Token des Bots", "key", hint="von @BotFather"),
-        Field("ADMIN_USER_ID", "Deine Telegram-ID", hint="über @userinfobot"),
-    ), "telegram"),
-    Group("plan", "Suchplan und Verhalten", "Wer sucht wann, wer hört was", (
+        Field("ADMIN_NOTICES", "Meldungen an Admins", "select", options=(("ruhig", "Entscheidungen sofort, Ungelöstes abends gesammelt"), ("alles", "alles sofort")),
+              default="ruhig"),
+        Field("ADMIN_USER_ID", "Telegram-ID des Admins", more=True, hint="nicht nötig, wenn du dich über den Knopf unten verbindest"),
+        Field("ALLOWED_USER_IDS", "Sofort freigegebene Telegram-IDs", more=True, hint="mit Komma getrennt. Andere Nutzer gibst du unter „Nutzer“ frei"),
+    ), "telegram", ("TELEGRAM_BOT_TOKEN",)),
+    Group("plan", "Suchplan", "Wann wieder gesucht wird und wie lange ein Wunsch verfolgt wird", (
         Field("AUTOPILOT", "Bei erfolgloser Suche selbst weitersuchen", "check", default="1"),
         Field("SEARCH_PLAN", "Abstände zwischen den Versuchen", hint="in Minuten oder Stunden, der letzte wiederholt sich", default="30 Min, 2 Std, 6 Std, 12 Std, 24 Std"),
-        Field("SEARCH_RARE_DAYS", "Nach 30 Versuchen nur noch alle … Tage", "number", default="3"),
+        Field("SEARCH_RARE_DAYS", "Nach 30 Versuchen nur noch alle … Tage", "number", default="3", least=1),
+        Field("NO_RELEASE_NOTICE_MINUTES", "Bescheid geben, wenn nach … Minuten nichts lädt", "number", hint="0 = nie", default="30"),
+        Field("TRACK_DAYS", "Serien nach der letzten Aktivität weiter beobachten (Tage)", "number", default="30", least=1),
+        Field("QUALITY_PROMPT_SECONDS", "In Telegram auf die Wahl der Qualität warten (Sekunden)", "number", default="60", more=True,
+              hint="nur wenn die Medienzentrale nicht selbst weitersucht. 0 = nicht fragen"),
+        Field("POLL_INTERVAL_SECONDS", "Radarr und Sonarr abfragen alle … Sekunden", "number", default="60", more=True, least=10),
+    )),
+    Group("system", "Überwachung und System", "Warnungen, Adresse der Seite, Updates, Log", (
+        Field("WEB_URL", "Adresse dieser Webseite", "url", hint="für Links in Nachrichten, z. B. http://192.168.1.10:8765"),
         Field("DISK_WARN_GB", "Warnen unter … GB freiem Platz", "number", hint="0 = nie", default="50"),
         Field("UNWATCHED_DAYS", "„Nie angeschaut“ ab … Tagen", "number", default="180"),
-        Field("WEB_URL", "Adresse dieser Webseite", "url", hint="für Links in Nachrichten, z. B. http://192.168.1.10:8765"),
+        Field("MONITOR_MINUTES", "Dienste prüfen alle … Minuten", "number", hint="0 = nie", default="5"),
+        Field("TZ", "Zeitzone", default="Europe/Berlin"),
+        Field("SPAM_CHECK", "Flut von Nachrichten in Telegram vorsorglich sperren", "check", default="1"),
+        Field("SITE_CHECK_HOURS", "Beobachtete Webseiten prüfen alle … Stunden", "number", hint="0 = nie", default="6", more=True),
+        Field("CONVERSATION_IDLE_MINUTES", "Neues Gespräch nach … Minuten Pause", "number", default="30", more=True, least=1),
+        Field("UPDATE_REPO", "Updates suchen bei", default="syncip/telegram_sabnzbd", more=True, hint="GitHub-Repository"),
+        Field("UPDATE_TOKEN", "GitHub-Token für Updates", "key", more=True, hint="nur bei einem privaten Repository"),
+        Field("LOG_LEVEL", "Umfang des Logs", "select", options=(("INFO", "normal"), ("DEBUG", "ausführlich"), ("WARNING", "nur Warnungen")), default="INFO", more=True),
     )),
 )
 FIELDS = {f.name: f for g in GROUPS for f in g.fields}
+CONTAINER = {"PUID", "PGID", "WEB", "WEB_PORT"}  # belong to the container, not to the page
+ELSEWHERE = {"INDEXER_URL", "INDEXER_API_KEY"}  # page "Indexer"
 
 
 class Settings:

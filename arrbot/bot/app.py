@@ -1326,6 +1326,18 @@ def build_app(hub: Hub) -> Application:
         return text + "\n\n" + html.escape(version.line(update_state["latest"] if users.is_admin(uid) else None)), \
             ParseMode.HTML
 
+    async def on_link(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """t.me/<bot>?start=<code> from the web page: this Telegram user belongs to the user who made the code."""
+        user, link = update.effective_user, hub.on_link
+        answer = link(context.args[0], user.id) if link and user and context.args else None
+        if answer:
+            log.info("Telegram verbinden: %s", answer)
+            await update.effective_message.reply_text(answer)
+        elif user and users.is_allowed(user.id):
+            await on_start(update, context)
+        else:
+            await on_unknown(update, context)
+
     async def on_start(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         users.touch_name(update.effective_user.id, _display_name(update))
         text, mode = help_for(update.effective_user.id)
@@ -1476,6 +1488,7 @@ def build_app(hub: Hub) -> Application:
         .build()
     )
     hub.telegram = app.bot
+    app.add_handler(CommandHandler("start", on_link, filters=filters.ChatType.PRIVATE, has_args=1))
     app.add_handler(CommandHandler(["start", "hilfe", "help"], on_start, filters=allowed))
     app.add_handler(CommandHandler(["neu", "reset"], on_reset, filters=allowed))
     app.add_handler(CommandHandler(["downloads", "status", "dl"], on_downloads, filters=allowed))

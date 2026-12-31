@@ -10,7 +10,7 @@ from .webworld import ADMIN, LENA, PASSWORD, Browser, Web
 
 PAGES = ("/", "/wuensche", "/bibliothek", "/bibliothek?art=buch", "/bibliothek?stand=fehlt", "/downloads", "/kalender", "/meldungen", "/ich", "/neu",
          "/teil/uebersicht", "/teil/fuss", "/teil/downloads")
-ADMIN_PAGES = ("/indexer", "/abgleich", "/aufraeumen", "/aufraeumen?liste=doppelt", "/aufraeumen?liste=nie", "/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen")
+ADMIN_PAGES = ("/indexer", "/abgleich", "/aufraeumen", "/aufraeumen?liste=doppelt", "/aufraeumen?liste=nie", "/nutzer", "/nutzer/1", "/nutzer/2", "/nutzer/standard", "/einstellungen", "/einstellungen/radarr?neu=1", "/einstellungen/telegram", "/einstellungen/plan", "/einstellungen/medien/stand")
 
 
 def test_every_page_renders(tmp_path, monkeypatch):
@@ -89,7 +89,7 @@ def test_first_start_and_invitation(tmp_path, monkeypatch):
         r = await b.post("/einrichten", {"login": "Chef", "password": "kurz", "again": "kurz"}, hx=False)
         assert r.status_code == 400 and "mindestens 8" in r.text
         r = await b.post("/einrichten", {"login": "Chef", "password": PASSWORD, "again": PASSWORD}, hx=False)
-        assert r.headers["location"].startswith("/einstellungen")
+        assert r.headers["location"] == "/einstellungen/radarr?neu=1"
         assert (await b.get("/einstellungen")).status_code == 200
         r = await b.post("/nutzer", {"name": "Oma"})
         url = re.search(r'value="http://web(/einladung/[^"]+)"', r.text)[1]
@@ -131,9 +131,9 @@ def test_settings_never_show_keys_and_are_tested(tmp_path, monkeypatch):
     async def go(w):
         s = w.site.settings
         r = await w.admin.post("/einstellungen/radarr", {"RADARR_URL": "radarr", "RADARR_API_KEY": "geheimer-schluessel"})
-        assert "Gespeichert" in r.text and w.site.changed.is_set()
+        assert r.headers["hx-redirect"] == "/einstellungen/radarr?ok=1" and w.site.changed.is_set()
         assert s.get("RADARR_URL") == "http://radarr" and s.get("RADARR_API_KEY") == "geheimer-schluessel"
-        assert "geheimer-schluessel" not in (await w.admin.get("/einstellungen")).text
+        assert "geheimer-schluessel" not in (await w.admin.get("/einstellungen/radarr")).text
         await w.admin.post("/einstellungen/radarr", {"RADARR_URL": "radarr", "RADARR_API_KEY": ""})
         assert s.get("RADARR_API_KEY") == "geheimer-schluessel"  # empty: unchanged
         assert "antwortet" in (await w.admin.post("/einstellungen/radarr/test", {"RADARR_URL": "http://radarr"})).text

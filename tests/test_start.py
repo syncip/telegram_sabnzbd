@@ -75,16 +75,18 @@ def test_first_start_settings_restart_stop(tmp_path, monkeypatch, served):
         page = (await http.get("/einrichten")).text
         assert "docker-compose.yml übernommen" in page and "aus-compose" not in page
         assert (await http.post("/einrichten", data=PW)).status_code == 303
-        page = await ready(http, "/einstellungen")
+        page = await ready(http, "/einstellungen/radarr?neu=1")
+        assert "Schritt 1 von" in page.text
         h = {"X-CSRF": token(page), "HX-Request": "true"}
         r = await http.post("/einstellungen/radarr", data={"RADARR_URL": "http://radarr:7878", "RADARR_API_KEY": "k"}, headers=h)
-        assert "Gespeichert" in r.text
-        await asyncio.sleep(0.1)
-        r = await ready(http, "/bibliothek?art=film")
+        assert r.headers["hx-redirect"] == "/einstellungen/radarr?ok=1"
+        r = await http.get("/bibliothek?art=film")  # at once: the answer waited for the restart
         assert "Nachtfähre" in r.text  # still logged in, now with Radarr
         # a broken token must not take the page away
         r = await http.post("/einstellungen/telegram", data={"TELEGRAM": "on", "TELEGRAM_BOT_TOKEN": "123:falsch", "ADMIN_USER_ID": "4711"}, headers=h)
-        assert "Gespeichert" in r.text, r.text
+        assert "Nicht gespeichert" in r.text and "Token" in r.text
+        r = await http.post("/einstellungen/telegram", data={"TELEGRAM": "on", "TELEGRAM_BOT_TOKEN": "123:falsch", "ADMIN_USER_ID": "4711", "trotzdem": "1"}, headers=h)
+        assert "hx-redirect" in r.headers, r.text
         await asyncio.sleep(0.3)
         r = await ready(http, "/einstellungen")
         assert r.status_code == 200, r.headers

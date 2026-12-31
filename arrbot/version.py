@@ -14,9 +14,13 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "3.0.0"
+__version__ = "3.1.0"
 
 CHANGES = {
+    "3.1.0": "⚙️ Alles lässt sich jetzt auf der Webseite einstellen, in die docker-compose.yml muss nichts mehr. Nach dem ersten Start "
+             "führt sie Schritt für Schritt durch die Einrichtung. Jede Verbindung wird sofort geprüft; was nicht funktioniert, wird "
+             "erst nach Rückfrage gespeichert. Profile und Ordner kommen direkt aus Radarr und Sonarr. Der erste Account ist immer "
+             "der Admin. Telegram verbindest du mit einem Knopf statt mit deiner Telegram-ID",
     "3.0.0": "🌐 Jetzt auch als Webseite (Port 8765), der Bot läuft weiter mit: Übersicht, Wünsche mit KI-Suche, Bibliothek, "
              "Downloads, Kalender, Nutzer und Einstellungen. Jeder hat ein eigenes Login, Limits gelten überall gemeinsam. "
              "🗺 Mehrere Indexer mit gemeinsamem Tageslimit: Ein Teil bleibt immer für Radarr und Sonarr frei. "

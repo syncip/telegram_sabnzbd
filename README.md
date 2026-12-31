@@ -21,8 +21,12 @@ Admin an.** Sie ist fürs Heimnetz oder ein VPN gedacht, nicht für eine Freigab
 
 - **Nutzer:** Jeder hat ein eigenes Login. Der Admin legt Nutzer an und verschickt einen Einladungslink. Wer schon per Telegram
   dabei ist, bekommt sein Login für dasselbe Konto; Limits und Rechte gelten auf beiden Wegen gemeinsam.
-- **Einstellungen:** Vorhandene Werte aus der `docker-compose.yml` werden übernommen. Was auf der Seite gespeichert wird, hat
-  Vorrang. Schlüssel zeigt die Seite nie an.
+- **Einstellungen:** Alles wird auf der Seite eingestellt, in der `docker-compose.yml` bleiben nur Port, Ordner, `PUID`/`PGID`.
+  Jede Verbindung wird schon beim Eintragen geprüft: Adresse, Schlüssel, Profil, Ordner und ob in Radarr/Sonarr ein
+  Download-Programm eingetragen ist. Was nicht funktioniert, wird erst mit „Trotzdem speichern“ übernommen. Vorhandene Werte aus der
+  `docker-compose.yml` gelten weiter, was auf der Seite gespeichert wird, hat Vorrang. Schlüssel zeigt die Seite nie an.
+- **Telegram verbinden:** Token des Bots eintragen, dann „Telegram verbinden“ antippen und im Bot „Starten“ drücken. Eine
+  Telegram-ID braucht es nicht. Jeder Nutzer kann das unter „Mein Konto“ selbst.
 - **Ohne Telegram:** Token leer lassen. **Ohne Webseite:** `WEB: "0"`.
 
 ### Indexer und Limits
@@ -397,8 +401,8 @@ OpenAI-kompatible (OpenRouter, Groq, lokal mit Ollama/LM Studio).
 ## Einrichtung
 
 **Auf der Webseite:** Container starten (Unraid: Vorlage `templates/medienzentrale.xml` nach
-`/boot/config/plugins/dockerMan/templates-user/` kopieren, dann *Docker → Add Container*), Seite öffnen, Admin anlegen, Dienste unter
-„Einstellungen“ eintragen und testen. Alles Weitere hier gilt für die Einrichtung über die `docker-compose.yml`:
+`/boot/config/plugins/dockerMan/templates-user/` kopieren, dann *Docker → Add Container*), Seite öffnen, Admin anlegen und der
+Einrichtung folgen. Alles Weitere hier gilt für die Einrichtung über die `docker-compose.yml`:
 
 1. **Bot anlegen:** In Telegram `@BotFather` → `/newbot` → Token kopieren.
 2. **KI-Key**, z. B. OpenAI: <https://platform.openai.com/api-keys>.

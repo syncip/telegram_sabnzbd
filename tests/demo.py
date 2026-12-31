@@ -1,4 +1,6 @@
-"""The web page with an invented household, to click through: python -m tests.demo [port]. Login: martin or lena, password sehr-geheim."""
+"""The web page with an invented household, to click through: python -m tests.demo [port]. Login: martin or lena, password sehr-geheim.
+
+"leer": the first start instead, with nothing set up (services: http://radarr, http://sonarr, http://sab …, any key)."""
 
 import asyncio
 import logging
@@ -54,9 +56,9 @@ def furnish(h, db, world):
                [[("Ja, laden", "n:ok"), ("Weiter warten", "n:ok")]], "plain", [])
 
 
-async def go(port: int, frozen: bool) -> None:
+async def go(port: int, frozen: bool, empty: bool = False) -> None:
     data = tempfile.mkdtemp(prefix="medienzentrale-")
-    os.environ.update(SETTINGS)
+    os.environ.update({"UPDATE_REPO": "", "MONITOR_MINUTES": "0"} if empty else SETTINGS)
     world = FakeWorld()
     world.install()
     world.auto |= {41, 42, 43, 44, 81}
@@ -65,7 +67,7 @@ async def go(port: int, frozen: bool) -> None:
 
     def hub(cfg, db):
         h = real(cfg, db)
-        if not db.get("demo"):
+        if not empty and not db.get("demo"):
             db.set("demo", 1)
             furnish(h, db, world)
         return h
@@ -80,4 +82,4 @@ async def go(port: int, frozen: bool) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level="WARNING")
-    asyncio.run(go(int(sys.argv[1]) if len(sys.argv) > 1 else 8765, "frozen" in sys.argv))
+    asyncio.run(go(int(sys.argv[1]) if len(sys.argv) > 1 else 8765, "frozen" in sys.argv, "leer" in sys.argv))

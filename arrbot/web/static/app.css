@@ -141,3 +141,7 @@ nav.side .foot:empty{display:none}
 .leiste{position:sticky;bottom:0;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-radius:0 0 4px 4px}.leiste[hidden]{display:none}
 tr.off td{color:var(--muted)}tr td label{cursor:pointer}
 dialog.wide{width:min(680px,calc(100vw - 32px))}ul.lang{margin:0;padding:0 0 0 20px;max-height:46vh;overflow-y:auto;display:grid;gap:6px}
+.card.good{background:#DCEFE9;border-color:#A9D3C6;color:#0F463B}
+a.name{color:var(--ink);font-weight:600;text-decoration:none}a.name:hover{color:var(--blue);text-decoration:underline}
+.verb .grow{flex-basis:220px}.verb .stand{flex:1 1 240px}.test:empty,#ergebnis:empty{display:none}.pruefung{min-height:28px}.pruefung.htmx-request .test{opacity:.45}
+label.f{grid-template-columns:minmax(0,1fr)}

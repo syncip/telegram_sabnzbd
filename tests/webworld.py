@@ -54,6 +54,7 @@ class Web:
         async def go():
             db = Database(str(self.path))
             self.site = Site(Settings(str(self.path), {}), db)
+            self.site.patience = 0
             self.hub = Hub(config(self.path, **self.cfg), db)
             self.app = create_app(self.site)
             self.site.attach(self.hub)
