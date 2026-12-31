@@ -324,6 +324,10 @@ class Plex:
         if r.status_code >= 400:
             raise PlexError(f"Plex lässt das Löschen nicht zu (HTTP {r.status_code})")
 
+    async def scan(self, a: Account, key: str, folder: str) -> None:
+        """Read one folder of a library. The path is the one Plex uses."""
+        await self._get(f"{a.server_url}/library/sections/{key}/refresh", a.server_token, path=folder)
+
     async def refresh_libraries(self, a: Account) -> int:
         """Ask Plex to scan all movie and show libraries (finds files Radarr/Sonarr put there)."""
         sections = (await self._srv(a, "/library/sections")).get("Directory") or []

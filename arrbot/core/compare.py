@@ -31,6 +31,7 @@ OPTIONS = {"rescan": True, "language": True, "better": False, "adopt": False, "m
 EVERY = timedelta(hours=24)
 AFTER_IMPORT = timedelta(minutes=3)
 AGAIN = timedelta(minutes=10)  # after a rescan, or while audio tracks are still being asked
+FOLDERS = 20  # more at once: read the whole library
 RESCANS = 3  # then the folder is wrong, not the scan
 RETRY = [timedelta(days=d) for d in (1, 3, 7, 14, 30)]  # between two searches for the same title
 SWAP_START = timedelta(minutes=30)  # a grabbed release must be in the queue by then
@@ -154,6 +155,8 @@ class Compare:
         self.event: Callable[[str, str], None] = db.event
         self.problem: Callable[[str, str], None] = lambda key, text: None
         self.changed: Callable[[], None] = lambda: None
+        self.read: Callable[[Row], Any] | None = None  # one folder instead of the whole library, False: does not know where
+        self.learn: Callable[[Contents, list[dict], list[dict]], None] = lambda there, movies, series: None
         db.script(SCHEMA)
 
     # ---- settings and results ------------------------------------------------------------------------------------
@@ -258,6 +261,7 @@ class Compare:
         there = await self.servers.contents()
         if not there.titles and (any(m.get("hasFile") for m in movies) or any((s.get("statistics") or {}).get("episodeFileCount") for s in series)):
             raise PlexError(f"{' und '.join(self.servers.names)} zeigt keinen einzigen Titel. Ist die Bibliothek gerade nicht erreichbar?")
+        self.learn(there, movies, series)
         rows: list[Row] = []
         if self.radarr:
             wants = {p["id"]: want_of(p) for p in await self.radarr.quality_profiles()}
@@ -377,10 +381,18 @@ class Compare:
         return datetime.fromisoformat(s["last"]) + RETRY[min(s["tries"], len(RETRY)) - 1] <= utcnow()
 
     async def rescan(self, rows: list[tuple[Row, dict]]) -> None:
-        await self.servers.refresh()
+        """Only the folders; the whole library if that is not possible, for the last try or for very many."""
+        whole = len(rows) > FOLDERS or self.read is None
+        for r, s in rows:
+            try:
+                whole = whole or s["tries"] + 1 >= RESCANS or not await self.read(r)
+            except ArrError as e:
+                log.info("Ordner von %s: %s", r.title, e)
+        if whole:
+            await self.servers.refresh()
         for r, s in rows:
             n = s["tries"] + 1
-            self._save(s, tries=n, last=utcnow().isoformat(), note="Die Bibliothek wird neu eingelesen." if n < RESCANS else
+            self._save(s, tries=n, last=utcnow().isoformat(), note=f"{'Die Bibliothek' if whole else 'Der Ordner'} wird neu eingelesen." if n < RESCANS else
                        "Auch nach dem Einlesen nicht zu sehen. Kennt der Medienserver diesen Ordner?")
         self.soon(AGAIN)
 

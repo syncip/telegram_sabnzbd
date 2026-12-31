@@ -66,7 +66,8 @@ def test_rescan_makes_it_visible(go):
     async def t(w):
         c = w.hub.compare
         await c.run()
-        assert w.world.sections_refreshed == 2 and c.due  # both libraries; looks again soon
+        assert w.world.scans == [("plex", "/data/movies/Frisch geladen (2024)")] and c.due  # only the folder; looks again soon
+        assert not w.world.sections_refreshed
         await c.run()
         assert by_title(c)["Frisch geladen"].code == OK
 
@@ -79,7 +80,7 @@ def test_rescan_gives_up(go):
         c = w.hub.compare
         for _ in range(5):
             await c.run()
-        assert w.world.sections_refreshed == 2 * cmp.RESCANS
+        assert len(w.world.scans) == cmp.RESCANS - 1 and w.world.sections_refreshed == 2  # in the end both libraries once
         assert "Kennt der Medienserver diesen Ordner" in c.state("movie:19", HIDDEN)["note"]
 
     go(t)

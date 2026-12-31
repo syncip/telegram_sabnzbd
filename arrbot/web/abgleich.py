@@ -18,8 +18,8 @@ from .server import Ctx, admin
 router = APIRouter()
 ORDER = [HIDDEN, LANGUAGE, DOUBT, RES, DOUBLE, FOREIGN]
 SHOWN = 100
-ACTIONS = {HIDDEN: "Neu einlesen", LANGUAGE: "Neue Version suchen", RES: "Bessere suchen", FOREIGN: "Übernehmen"}
-SWITCHES = {"rescan": "Bibliothek neu einlesen, wenn etwas Geladenes nicht zu sehen ist", "language": "Neue Version suchen, wenn die Sprache fehlt",
+ACTIONS = {HIDDEN: "Eintragen", LANGUAGE: "Neue Version suchen", RES: "Bessere suchen", FOREIGN: "Übernehmen"}
+SWITCHES = {"rescan": "Geladenes in Plex und Jellyfin eintragen, wenn es dort nicht zu sehen ist (liest nur den Ordner ein)", "language": "Neue Version suchen, wenn die Sprache fehlt",
             "better": "Bessere Version suchen, wenn die Auflösung zu niedrig ist",
             "adopt": "Titel, die nur auf dem Medienserver sind, in Radarr oder Sonarr übernehmen"}
 
@@ -105,7 +105,7 @@ async def act(kind: str, ext: int, c: Ctx = Depends(admin)) -> Response:
     p, r = c.hub.compare, find(c, kind, ext)
     if r.code == HIDDEN:
         await p.rescan([(r, p.state(r.key, r.code))])
-        text = "Die Bibliothek wird neu eingelesen. In etwa zehn Minuten wird noch einmal verglichen."
+        text = "Wird auf dem Medienserver eingetragen. In etwa zehn Minuten wird noch einmal verglichen."
     elif r.code == FOREIGN:
         text = await p.adopt(r)
     else:

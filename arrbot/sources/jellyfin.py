@@ -110,6 +110,22 @@ class Jellyfin:
     async def refresh(self) -> None:
         await self._req("POST", "/Library/Refresh")
 
+    async def updated(self, folders: list[str]) -> None:
+        """Say that something changed in these folders (what Radarr/Sonarr do as well). Works without real-time monitoring; Jellyfin
+        starts reading after about a minute, and only there."""
+        await self._req("POST", "/Library/Media/Updated", json={"Updates": [{"Path": f, "UpdateType": "Created"} for f in folders]})
+
+    async def roots(self, kind: str) -> list[str]:
+        """Folders of the libraries of a kind (movies | tvshows); mixed ones count for both."""
+        out = []
+        for v in await self._req("GET", "/Library/VirtualFolders") or []:
+            if (v.get("CollectionType") or "mixed") in (kind, "mixed"):
+                out += [str(x) for x in v.get("Locations") or [] if x]
+        return out
+
+    async def episodes(self, user: str, show: str) -> list[dict]:
+        return (await self._req("GET", f"/Shows/{show}/Episodes", params={"userId": user, "fields": "MediaSources,Path"}) or {}).get("Items") or []
+
     async def delete(self, item_id: str) -> None:
         try:
             await self._req("DELETE", f"/Items/{item_id}")

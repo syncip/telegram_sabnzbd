@@ -37,6 +37,7 @@ class File:
     res: int  # 0: unknown
     langs: list[str] | None  # None: not known (yet)
     path: str = ""
+    server: str = ""  # Plex | Jellyfin
 
 
 @dataclass
@@ -101,11 +102,11 @@ class Servers:
         return await self.plex.library(a)
 
     # ---- what is there ----------------------------------------------------------------------------------------
-    async def refresh(self) -> None:
-        """Look for new files. PlexError if a server does not answer."""
-        if acc := self.plex_owner():
+    async def refresh(self, only: set[str] | None = None) -> None:
+        """Read whole libraries (only: names of servers). PlexError if a server does not answer."""
+        if (acc := self.plex_owner()) and (only is None or "Plex" in only):
             await self.plex.refresh_libraries(acc)
-        if self.jelly:
+        if self.jelly and (only is None or "Jellyfin" in only):
             await self.jelly.refresh()
 
     async def contents(self) -> Contents:
@@ -151,7 +152,7 @@ class Servers:
     def _plex_file(m: dict) -> File:
         parts = m.get("Part") or []
         langs = m.get("_langs")
-        return File(_res(m.get("videoResolution")), langs, str(parts[0].get("file") or "") if parts else "")
+        return File(_res(m.get("videoResolution")), langs, str(parts[0].get("file") or "") if parts else "", "Plex")
 
     async def _audio(self, acc: plex.Account, metas: list[dict], out: Contents) -> list[dict]:
         """The lists come without audio tracks. They are asked once per file and remembered."""
@@ -203,7 +204,7 @@ class Servers:
                 video = next((v for v in streams if v.get("Type") == "Video"), {})
                 audio = [v.get("Language") or "" for v in streams if v.get("Type") == "Audio"]
                 path, res = s.get("Path") or "", height(video)
-                files.append(File(res, names(audio) if audio else None, path))
+                files.append(File(res, names(audio) if audio else None, path, "Jellyfin"))
                 media.append({"id": s.get("Id"), "videoCodec": video.get("Codec") or "", "videoResolution": str(res or ""), "bitrate": int(s.get("Bitrate") or 0) // 1000,
                               "duration": int(s.get("RunTimeTicks") or x.get("RunTimeTicks") or 0) // 10_000,
                               "Part": [{"file": path, "size": s.get("Size") or 0,

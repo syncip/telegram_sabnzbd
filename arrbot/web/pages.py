@@ -467,7 +467,7 @@ async def loads_data(c: Ctx) -> dict:
     done = [f for f in reversed(c.hub.store.state.finished) if c.admin or c.uid in f["chat_ids"]][:15]
     return {"active": active, "waiting": waiting, "stuck": [i for i in items if i.state == downloads.PROBLEM], "done": done, "queue": queue,
             "left": left, "eta": eta, "snap": snap, "ago": c.view.ago, "names": lambda o: names(c, o), "problem": downloads.problem_text,
-            "limit": round((queue.limit_kbps if queue else 0) / 1024)}
+            "seen": c.hub.arrival.result, "limit": round((queue.limit_kbps if queue else 0) / 1024)}
 
 
 @router.post("/downloads/pause")

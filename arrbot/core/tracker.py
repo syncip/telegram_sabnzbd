@@ -120,7 +120,7 @@ class Tracker:
             self._sab_failed = True
 
     @staticmethod
-    def imported() -> None:
+    def imported(service: str, rec: dict) -> None:
         """Set by the hub: something new is in the library (a wish or not)."""
 
     def sab_line(self, download_id: str | None) -> str | None:
@@ -166,7 +166,7 @@ class Tracker:
                 continue
             seen.append(rec.get("id"))
             if rec.get("eventType") in IMPORTED:
-                self.imported()
+                self.imported(name, rec)
             if rec.get("date"):
                 newest = max(newest, _parse(rec["date"]))
             arr_id = rec.get("movieId") if name == "radarr" else rec.get("seriesId")

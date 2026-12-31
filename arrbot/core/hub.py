@@ -36,6 +36,7 @@ from ..sources.jellyfin import Jellyfin
 from ..sources.sabnzbd import SABnzbd, SabError
 from ..sources.tmdb import TMDB
 from .accounts import Accounts
+from .arrival import Arrival
 from .clock import Clock
 from .compare import Compare
 from .db import Database
@@ -185,7 +186,10 @@ class Hub:
         self.tracker.is_admin = self.users.is_admin
         self.tracker.live = self.started
         self.tracker.event = tools.event = self.db.event
-        self.tracker.imported = self.compare.soon
+        self.arrival = Arrival(self.db, self.servers, self.radarr, self.sonarr, lambda: self.compare.options["rescan"])
+        self.arrival.problem, self.arrival.solved = self.pilot_problem, self.inbox.resolve
+        self.compare.learn, self.compare.read = self.arrival.learn, self.read_folder
+        self.tracker.imported = self.on_imported
         self.compare.problem = self.pilot_problem
         self.wishcheck = WishCheck(self)
         self.diagnosed: dict[str, float] = {}  # key -> when last explained (several commands per request)
@@ -225,6 +229,7 @@ class Hub:
         daily("deutsch", self.watch_job, time(9, 0))
         daily("wochenrueckblick", self.digest_job, time(10, 0))
         every("abgleich", self.compare.tick, 60, first=90)
+        every("zu-sehen", self.arrival.tick, 60, first=75)
         every("wuensche-pruefen", self.wishcheck.tick, 600, first=240)
         every("plex", self.plex_sync_job, 6 * 3600, first=600)
         daily("neu_in_plex", self.new_in_plex_job, time(18, 0))
@@ -676,6 +681,18 @@ class Hub:
     def pilot_problem(self, key: str, text: str) -> None:
         log.warning("Autopilot: %s", text)
         self.inbox.add(key, text)
+
+    def on_imported(self, service: str, rec: dict) -> None:
+        self.compare.soon()
+        self.arrival.imported(service, rec.get("movieId") if service == "radarr" else rec.get("seriesId"),
+                              (rec.get("movie") or rec.get("series") or {}).get("title") or "", rec.get("episodeId"))
+
+    async def read_folder(self, r: Any) -> bool:
+        """A title of the comparison that is not to be seen: only its folder."""
+        svc = self.radarr if r.kind == "movie" else self.sonarr
+        item = await svc.get(r.arr_id)
+        on = {"Plex": self.servers.plex_owner(), "Jellyfin": self.servers.jelly}
+        return await self.arrival.announce("radarr" if r.kind == "movie" else "sonarr", item.get("path") or "", {k: v for k, v in on.items() if v})
 
     async def pilot_job(self) -> None:
         await self.pilot.round()
