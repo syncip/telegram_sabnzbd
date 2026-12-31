@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Medienzentrale</Name>
+  <Repository>ghcr.io/syncip/telegram_sabnzbd:latest</Repository>
+  <Registry>https://github.com/syncip/telegram_sabnzbd/pkgs/container/telegram_sabnzbd</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/syncip/telegram_sabnzbd/issues</Support>
+  <Project>https://github.com/syncip/telegram_sabnzbd</Project>
+  <ReadMe>https://github.com/syncip/telegram_sabnzbd#readme</ReadMe>
+  <License>MIT</License>
+  <Overview>One page for Radarr, Sonarr, Chaptarr, SABnzbd, Plex and Jellyfin, with an optional Telegram bot. Request movies, series and books in plain words, see what is missing and why, compare your library with what Plex or Jellyfin really shows, and clean up what everybody has watched. Every user has their own login and limits. The interface is in German only.
+
+First start: open the page right away. Whoever opens it first creates the admin account. Made for your home network or a VPN, do not expose it to the internet.
+
+Deutsch: Webseite und Telegram-Bot für Radarr, Sonarr, Chaptarr, SABnzbd, Plex und Jellyfin. Wünschen, überwachen, abgleichen und aufräumen. Nach dem ersten Start gleich die Seite öffnen: Wer sie zuerst öffnet, legt den Admin an.</Overview>
+  <Category>MediaApp:Video MediaApp:Books Downloaders:</Category>
+  <ExtraSearchTerms>radarr sonarr sabnzbd plex jellyfin telegram requests arrbot german deutsch</ExtraSearchTerms>
+  <Requires>Radarr or Sonarr, and SABnzbd as the downloader. All services are set up on the web page after the first start.</Requires>
+  <WebUI>http://[IP]:[PORT:8765]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/syncip/telegram_sabnzbd/main/unraid/icon.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/syncip/telegram_sabnzbd/main/unraid/uebersicht.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/syncip/telegram_sabnzbd/main/unraid/aufraeumen.png</Screenshot>
+  <Config Name="Web page" Target="8765" Default="8765" Mode="tcp" Description="Port of the web page. Home network or VPN only." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/medienzentrale" Mode="rw" Description="Settings and database." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Media" Target="/media" Default="" Mode="ro" Description="Optional, read-only: your media folder, to check the spoken language of a file." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="Books" Target="/books" Default="" Mode="ro" Description="Optional, read-only: the book folder of Chaptarr, to send books as files." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User that owns the appdata folder." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group that owns the appdata folder." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+</Container>

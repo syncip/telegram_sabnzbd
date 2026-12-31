@@ -396,7 +396,7 @@ OpenAI-kompatible (OpenRouter, Groq, lokal mit Ollama/LM Studio).
 
 ## Einrichtung
 
-**Auf der Webseite:** Container starten (Unraid: Vorlage `unraid/medienzentrale.xml` nach
+**Auf der Webseite:** Container starten (Unraid: Vorlage `templates/medienzentrale.xml` nach
 `/boot/config/plugins/dockerMan/templates-user/` kopieren, dann *Docker → Add Container*), Seite öffnen, Admin anlegen, Dienste unter
 „Einstellungen“ eintragen und testen. Alles Weitere hier gilt für die Einrichtung über die `docker-compose.yml`:
 

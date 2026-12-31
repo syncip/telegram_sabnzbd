@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Hi, I'm syncip, an Unraid user from the German-speaking community. I share the tools I build for my own media server.</Profile>
+  <Icon>https://raw.githubusercontent.com/syncip/telegram_sabnzbd/main/unraid/icon.png</Icon>
+  <WebPage>https://github.com/syncip</WebPage>
+</CommunityApplications>

@@ -21,6 +21,11 @@ grep -nE '(KEY|TOKEN|ID): "[^"]+' docker-compose.yml   # only PUID/PGID may matc
 - Bigger edits: a Python patch script in the scratchpad with `assert old in s; s.replace(old, new, 1)`.
 - Texts the bot sends from flows/buttons are plain text (no HTML) unless sent with `ParseMode.HTML`.
 
+## Unraid store (Community Apps)
+
+`templates/medienzentrale.xml` (the listing, read again from `main` by Unraid), `ca_profile.xml` (who submits; must stay in the root),
+pictures in `unraid/`. Rules: https://ca.unraid.net/submit/help. New container port, path or variable: add a `Config` there too.
+
 ## Layers
 
 `arrbot/core/` (services, schedules, data; knows neither Telegram nor web) · `arrbot/sources/` (HTTP clients) · `arrbot/ai/`

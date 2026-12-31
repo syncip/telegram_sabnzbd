@@ -135,7 +135,8 @@ arrbot/
   ai/        Anbieter, Werkzeuge, Verstehen der Eingabe
   web/       Seiten, Login, Live-Anzeige
   bot/       Telegram
-unraid/      Vorlage für Unraid
+templates/   Vorlage für Unraid (Community Apps, dazu ca_profile.xml)
+unraid/      Symbol und Bilder für den Store
 ```
 
 - **Webseite:** FastAPI mit fertigen HTML-Seiten und htmx. Kein Node, ein Image.
