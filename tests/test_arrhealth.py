@@ -3,8 +3,8 @@ import json
 
 import httpx
 
-from arrbot import arrhealth
-from arrbot.arr import Sonarr
+from arrbot.core import arrhealth
+from arrbot.sources.arr import Sonarr
 from arrbot.config import ArrConfig
 
 

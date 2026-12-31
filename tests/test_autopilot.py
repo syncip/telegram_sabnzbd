@@ -6,16 +6,17 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from arrbot import autopilot, newznab
-from arrbot.arr import ArrError, Radarr, Sonarr
-from arrbot.autopilot import Autopilot
+from arrbot.core import autopilot
+from arrbot.sources import newznab
+from arrbot.sources.arr import ArrError, Radarr, Sonarr
+from arrbot.core.autopilot import Autopilot
 from arrbot.config import ArrConfig
-from arrbot.inbox import Inbox
-from arrbot.newznab import Newznab
-from arrbot.sabnzbd import SABnzbd
-from arrbot.state import Store, utcnow
-from arrbot.tools import ToolRunner
-from arrbot.tracker import Tracker
+from arrbot.core.inbox import Inbox
+from arrbot.sources.newznab import Newznab
+from arrbot.sources.sabnzbd import SABnzbd
+from arrbot.core.state import Store, utcnow
+from arrbot.ai.tools import ToolRunner
+from arrbot.core.tracker import Tracker
 
 from .test_books import CHAT, setup as book_setup
 
@@ -339,7 +340,7 @@ def test_wish_survives_an_outage(tmp_path):
     tools = ToolRunner(Radarr(ArrConfig("http://r", "k"), transport=httpx.MockTransport(handler)), None,
                        Store(str(tmp_path)), "released")
     tools.autopilot = object()
-    from arrbot.tools import Candidate
+    from arrbot.ai.tools import Candidate
     flow = asyncio.run(tools._start_flow(42, Candidate("movie", 693134, "Dune 2", 2024)))
     assert "habe ich mir gemerkt" in flow.step.text and len(Store(str(tmp_path)).state.waiting) == 1
     assert asyncio.run(tools.retry_waiting()) == []
@@ -407,7 +408,7 @@ def test_check_warns_when_the_indexer_gives_nothing_usable():
 
 
 def test_unreachable_root_folder_is_not_used():
-    from arrbot.arr import Sonarr
+    from arrbot.sources.arr import Sonarr
     from arrbot.config import ArrConfig
     svc = Sonarr(ArrConfig(url="http://s", api_key="k"))
 

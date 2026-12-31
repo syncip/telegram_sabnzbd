@@ -2,8 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
-from arrbot import cleanup
-from arrbot.media import Report, Title
+from arrbot.core import cleanup
+from arrbot.core.media import Report, Title
 
 NOW = datetime(2026, 11, 25, tzinfo=timezone.utc)
 

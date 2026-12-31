@@ -6,15 +6,15 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from arrbot import agent as agent_mod
-from arrbot import langpick
-from arrbot.agent import Agent, empty_promise
-from arrbot.llm import ToolCall, Turn
-from arrbot.sabnzbd import SABnzbd
-from arrbot.state import Store, utcnow
-from arrbot.tools import ToolRunner, mute
-from arrbot.tooltypes import promise
-from arrbot.tracker import Tracker
+from arrbot.ai import agent as agent_mod
+from arrbot.core import langpick
+from arrbot.ai.agent import Agent, empty_promise
+from arrbot.ai.llm import ToolCall, Turn
+from arrbot.sources.sabnzbd import SABnzbd
+from arrbot.core.state import Store, utcnow
+from arrbot.ai.tools import ToolRunner, mute
+from arrbot.ai.tooltypes import promise
+from arrbot.core.tracker import Tracker
 
 from .test_autopilot import World, go, rel
 from .test_bot import ScriptedLLM, make

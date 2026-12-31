@@ -4,7 +4,8 @@ import asyncio
 
 import httpx
 
-from arrbot import health, version
+from arrbot import version
+from arrbot.core import health
 
 
 def test_monitor_alerts_after_two_failures_and_on_recovery():

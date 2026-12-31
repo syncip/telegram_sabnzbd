@@ -8,16 +8,16 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from arrbot import downloads
-from arrbot.arr import ArrError, Radarr, Sonarr
+from arrbot.core import downloads
+from arrbot.sources.arr import ArrError, Radarr, Sonarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall
-from arrbot.sabnzbd import SABnzbd, SabSlot, eta_text, parse_timeleft
-from arrbot.state import Store, utcnow
-from arrbot.tmdb import TMDB, GermanInfo, german_summary
-from arrbot.tools import Flow, Offer, ToolRunner, View, _season_overview, _seasons_text, release_languages
-from arrbot.tracker import Tracker
-from arrbot.users import BLOCKED, PENDING, USER, UserStore
+from arrbot.ai.llm import ToolCall
+from arrbot.sources.sabnzbd import SABnzbd, SabSlot, eta_text, parse_timeleft
+from arrbot.core.state import Store, utcnow
+from arrbot.sources.tmdb import TMDB, GermanInfo, german_summary
+from arrbot.ai.tools import Flow, Offer, ToolRunner, View, _season_overview, _seasons_text, release_languages
+from arrbot.core.tracker import Tracker
+from arrbot.core.users import BLOCKED, PENDING, USER, UserStore
 
 from .test_bot import FakeArr
 
@@ -231,7 +231,7 @@ def test_existing_series_offers_missing_seasons(tmp_path):
     fs.series[3] = {"id": 3, "tvdbId": 371980, "title": "Severance", "status": "continuing",
                     "seasons": [season(0, 0, 2), season(1, 9, 9), season(2, 0, 10), season(3, 0, 10)]}
     tools = ToolRunner(radarr, sonarr, store, "released")
-    tools._remember(5, tools_cand := __import__("arrbot.tools", fromlist=["Candidate"]).Candidate(
+    tools._remember(5, tools_cand := __import__("arrbot.ai.tools", fromlist=["Candidate"]).Candidate(
         "series", 371980, "Severance", 2022, [1, 2, 3], lib_id=3))
     res = asyncio.run(tools.run(ToolCall("1", "add_series", {"tvdb_id": 371980}), 5))
     assert res.final == ""
@@ -251,7 +251,7 @@ def test_complete_series_says_so(tmp_path):
     fr, fs, radarr, sonarr, store = make(tmp_path)
     fs.series[3] = {"id": 3, "title": "Severance", "status": "ended", "seasons": [season(1, 9, 9), season(2, 10, 10)]}
     tools = ToolRunner(radarr, sonarr, store, "released")
-    from arrbot.tools import Candidate
+    from arrbot.ai.tools import Candidate
     tools._remember(5, Candidate("series", 371980, "Severance", 2022, [1, 2], lib_id=3))
     res = asyncio.run(tools.run(ToolCall("1", "add_series", {"tvdb_id": 371980}), 5))
     assert res.final == "👍 Severance ist komplett vorhanden (Staffel 1, 2)."
@@ -351,7 +351,7 @@ def test_suggestions_from_history_skip_owned(tmp_path):
 
 def test_german_info_and_summary(tmp_path):
     fr, fs, radarr, sonarr, store = make(tmp_path)
-    from arrbot import german
+    from arrbot.core import german
 
     tools = ToolRunner(radarr, sonarr, store, "released", tmdb=fake_tmdb())
     res = asyncio.run(tools.run(ToolCall("1", "german_info", {"kind": "movie", "id": 5}), 5))
@@ -385,7 +385,7 @@ def test_added_movie_mentions_german_release(tmp_path):
 
 
 def test_bot_builds(tmp_path, monkeypatch):
-    from arrbot.bot import build_app
+    from arrbot.bot.app import build_app
     from arrbot.config import load_config
 
     for k, v in {"TELEGRAM_BOT_TOKEN": "123:abc", "ADMIN_USER_ID": "1", "LLM_PROVIDER": "openai",

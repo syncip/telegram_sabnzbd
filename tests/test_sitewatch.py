@@ -2,11 +2,12 @@
 
 import asyncio
 
-from arrbot import sitewatch, urlinfo
-from arrbot.llm import ToolCall, Turn
-from arrbot.profiles import ProfileStore
-from arrbot.state import Store
-from arrbot.tools import Offer, ToolRunner
+from arrbot.core import sitewatch
+from arrbot.sources import urlinfo
+from arrbot.ai.llm import ToolCall, Turn
+from arrbot.core.profiles import ProfileStore
+from arrbot.core.state import Store
+from arrbot.ai.tools import Offer, ToolRunner
 
 from .test_extras import radarr
 

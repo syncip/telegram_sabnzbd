@@ -4,7 +4,7 @@ import asyncio
 
 import httpx
 
-from arrbot import german, listen, manage
+from arrbot.core import german, listen, manage
 
 
 def ep_file(i, audio="eng", series=4):

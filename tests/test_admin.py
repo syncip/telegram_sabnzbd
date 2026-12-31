@@ -4,14 +4,14 @@ import asyncio
 
 import httpx
 
-from arrbot import downloads, health, stats
-from arrbot.arr import Radarr, Sonarr
+from arrbot.core import downloads, health, stats
+from arrbot.sources.arr import Radarr, Sonarr
 from arrbot.config import ArrConfig
-from arrbot.llm import LLMProvider, ToolCall, Turn
-from arrbot.state import utcnow
-from arrbot.tmdb import TMDB
-from arrbot.tools import ToolRunner
-from arrbot.users import Usage, UserStore
+from arrbot.ai.llm import LLMProvider, ToolCall, Turn
+from arrbot.core.state import utcnow
+from arrbot.sources.tmdb import TMDB
+from arrbot.ai.tools import ToolRunner
+from arrbot.core.users import Usage, UserStore
 
 from .test_features import TZ, fake_tmdb, make
 

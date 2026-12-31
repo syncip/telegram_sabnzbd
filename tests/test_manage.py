@@ -7,12 +7,12 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from arrbot import downloads, manage
-from arrbot.arr import Sonarr
+from arrbot.core import downloads, manage
+from arrbot.sources.arr import Sonarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall
-from arrbot.state import Store
-from arrbot.tools import Flow, ToolRunner, View
+from arrbot.ai.llm import ToolCall
+from arrbot.core.state import Store
+from arrbot.ai.tools import Flow, ToolRunner, View
 
 TODAY = date(2026, 11, 25)
 

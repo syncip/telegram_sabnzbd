@@ -5,8 +5,8 @@ import json
 
 import httpx
 
-from arrbot import collections_plex as cp
-from arrbot.plex import Account, Item, Plex
+from arrbot.core import collections_plex as cp
+from arrbot.sources.plex import Account, Item, Plex
 
 ACC = Account(1, "t", "admin", "http://p", "s", "MID", "Unraid", "2026")
 

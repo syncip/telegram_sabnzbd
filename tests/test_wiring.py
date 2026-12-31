@@ -6,13 +6,13 @@ from types import SimpleNamespace
 import httpx
 from telegram.ext import ExtBot
 
-from arrbot import bot as bot_mod
-from arrbot import health
+from arrbot.bot import app as bot_mod
+from arrbot.core import health
 from arrbot.config import ArrConfig, Config, LLMConfig
-from arrbot.llm import Turn
-from arrbot.newznab import Newznab
-from arrbot.sabnzbd import SABnzbd
-from arrbot.state import utcnow
+from arrbot.ai.llm import Turn
+from arrbot.sources.newznab import Newznab
+from arrbot.sources.sabnzbd import SABnzbd
+from arrbot.core.state import utcnow
 
 from .test_autopilot import World, rel
 

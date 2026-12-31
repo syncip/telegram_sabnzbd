@@ -5,10 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from arrbot import german, manage, media
-from arrbot.arr import Sonarr
+from arrbot.core import german, manage, media
+from arrbot.sources.arr import Sonarr
 from arrbot.config import ArrConfig
-from arrbot.plex import Account, Item
+from arrbot.sources.plex import Account, Item
 
 from .test_extras import radarr, sonarr
 

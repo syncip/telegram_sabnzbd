@@ -2,7 +2,7 @@
 
 from zoneinfo import ZoneInfo
 
-from arrbot import activity
+from arrbot.core import activity
 
 
 def test_classify():

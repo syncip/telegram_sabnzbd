@@ -1,6 +1,6 @@
 """'Arbeitest du noch?' is answered right away, without the AI."""
 
-from arrbot import busy
+from arrbot.bot import busy
 
 
 def test_status_questions():

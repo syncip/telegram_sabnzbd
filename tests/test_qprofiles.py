@@ -5,12 +5,12 @@ import json
 
 import httpx
 
-from arrbot import qprofiles
-from arrbot.arr import Radarr
+from arrbot.core import qprofiles
+from arrbot.sources.arr import Radarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall
-from arrbot.state import Store
-from arrbot.tools import ToolRunner
+from arrbot.ai.llm import ToolCall
+from arrbot.core.state import Store
+from arrbot.ai.tools import ToolRunner
 
 
 def q(i, name, res):

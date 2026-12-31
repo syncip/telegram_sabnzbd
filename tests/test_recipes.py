@@ -5,12 +5,12 @@ import asyncio
 import httpx
 import pytest
 
-from arrbot import recipes
-from arrbot.agent import UsageStats
-from arrbot.llm import ToolCall, Turn
-from arrbot.tmdb import TMDB
-from arrbot.tools import Offer, ToolRunner
-from arrbot.users import UserStore
+from arrbot.ai import recipes
+from arrbot.ai.agent import UsageStats
+from arrbot.ai.llm import ToolCall, Turn
+from arrbot.sources.tmdb import TMDB
+from arrbot.ai.tools import Offer, ToolRunner
+from arrbot.core.users import UserStore
 
 from .test_features import make
 

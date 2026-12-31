@@ -3,10 +3,10 @@
 import asyncio
 from datetime import date
 
-from arrbot import wishlist
-from arrbot.llm import ToolCall
-from arrbot.state import Store
-from arrbot.tools import ToolRunner
+from arrbot.core import wishlist
+from arrbot.ai.llm import ToolCall
+from arrbot.core.state import Store
+from arrbot.ai.tools import ToolRunner
 
 from .test_extras import radarr
 

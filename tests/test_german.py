@@ -5,10 +5,10 @@ from datetime import date
 
 import httpx
 
-from arrbot import german
-from arrbot.arr import Sonarr
+from arrbot.core import german
+from arrbot.sources.arr import Sonarr
 from arrbot.config import ArrConfig
-from arrbot.tmdb import TMDB
+from arrbot.sources.tmdb import TMDB
 
 TODAY = date(2026, 11, 25)
 

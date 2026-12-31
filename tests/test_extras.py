@@ -7,14 +7,15 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from arrbot import extras, plex, watch
-from arrbot.arr import Radarr, Sonarr
+from arrbot.core import extras, watch
+from arrbot.sources import plex
+from arrbot.sources.arr import Radarr, Sonarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall, ToolSpec, _cache_key
-from arrbot.profiles import ProfileStore
-from arrbot.state import Store
-from arrbot.tmdb import TMDB
-from arrbot.tools import Offer, ToolRunner, View
+from arrbot.ai.llm import ToolCall, ToolSpec, _cache_key
+from arrbot.core.profiles import ProfileStore
+from arrbot.core.state import Store
+from arrbot.sources.tmdb import TMDB
+from arrbot.ai.tools import Offer, ToolRunner, View
 
 TZ = ZoneInfo("Europe/Berlin")
 TODAY = date(2026, 11, 25)  # a Wednesday
@@ -267,8 +268,8 @@ def test_new_in_plex_groups_episodes_and_follows_taste():
 
     import httpx as hx
 
-    from arrbot import plex as px
-    from arrbot.profiles import genre_de
+    from arrbot.sources import plex as px
+    from arrbot.core.profiles import genre_de
 
     def handler(req):
         assert req.url.path == "/library/recentlyAdded"

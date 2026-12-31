@@ -6,21 +6,15 @@ from datetime import timedelta, timezone
 
 import httpx
 
-from arrbot.agent import Agent
-from arrbot.arr import Radarr, Sonarr
+from arrbot.ai.agent import Agent
+from arrbot.sources.arr import Radarr, Sonarr
 from arrbot.config import ArrConfig, LLMConfig
-from arrbot.llm import (
-    AnthropicProvider,
-    GeminiProvider,
-    LLMProvider,
-    OpenAICompatProvider,
-    ToolCall,
-    ToolResult,
-    Turn,
+from arrbot.ai.llm import (
+    AnthropicProvider, GeminiProvider, LLMProvider, OpenAICompatProvider, ToolCall, ToolResult, Turn
 )
-from arrbot.state import Store, utcnow
-from arrbot.tools import ToolRunner, View
-from arrbot.tracker import Tracker
+from arrbot.core.state import Store, utcnow
+from arrbot.ai.tools import ToolRunner, View
+from arrbot.core.tracker import Tracker
 
 
 class FakeArr:
@@ -286,7 +280,7 @@ def test_quality_timeout_takes_configured_default(tmp_path):
 
 
 def test_quality_limit_for_users(tmp_path):
-    from arrbot.users import UserStore
+    from arrbot.core.users import UserStore
     fr, fs, radarr, sonarr, store = make(tmp_path)
     radarr.cfg.quality_profile = "Ultra-HD"
     tools = ToolRunner(radarr, sonarr, store, "released", quality_prompt_seconds=60)
@@ -351,7 +345,7 @@ def test_unwritable_data_dir_does_not_break_adding(tmp_path, monkeypatch):
     def deny(*a, **kw):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr("arrbot.state.tempfile.mkstemp", deny)
+    monkeypatch.setattr("arrbot.core.state.tempfile.mkstemp", deny)
     tools = ToolRunner(radarr, sonarr, store, "released")
     res = asyncio.run(tools.run(ToolCall("x", "add_movie", {"tmdb_id": 693134}), 42))
     assert not res.is_error, res.content
@@ -361,7 +355,7 @@ def test_unwritable_data_dir_does_not_break_adding(tmp_path, monkeypatch):
 def test_openai_reasoning_setting_falls_back_for_older_models():
     import openai
 
-    from arrbot.llm import MAX_OUTPUT_TOKENS, REASONING_EXTRA_TOKENS, ToolSpec, Turn
+    from arrbot.ai.llm import MAX_OUTPUT_TOKENS, REASONING_EXTRA_TOKENS, ToolSpec, Turn
 
     sent = []
 
@@ -405,8 +399,10 @@ def _responses_reply(body, output, usage=(50, 0, 5)):
 def test_openai_uses_responses_api_with_thinking_and_tools():
     import openai
 
-    from arrbot.llm import (MAX_OUTPUT_TOKENS, REASONING_EXTRA_TOKENS, OpenAIResponsesProvider, ToolSpec, Turn,
-                            make_provider, uses_responses)
+    from arrbot.ai.llm import (
+        MAX_OUTPUT_TOKENS, REASONING_EXTRA_TOKENS, OpenAIResponsesProvider, ToolSpec, Turn, make_provider,
+        uses_responses
+    )
 
     assert isinstance(make_provider(LLMConfig("openai", "gpt-6-luna", "k")), OpenAIResponsesProvider)
     assert not uses_responses(LLMConfig("openai", "llama3", None, base_url="http://ollama:11434/v1"))
@@ -455,7 +451,7 @@ def test_openai_uses_responses_api_with_thinking_and_tools():
 def test_openai_responses_falls_back_without_reasoning_for_older_models():
     import openai
 
-    from arrbot.llm import MAX_OUTPUT_TOKENS, ToolSpec, Turn, make_provider
+    from arrbot.ai.llm import MAX_OUTPUT_TOKENS, ToolSpec, Turn, make_provider
 
     sent = []
 
@@ -483,7 +479,7 @@ def test_openai_thinking_model_with_tools_gets_reasoning_none():
     """gpt-6-luna: tools in Chat Completions only with reasoning_effort "none" (leaving it out = thinks)."""
     import openai
 
-    from arrbot.llm import ToolSpec, Turn
+    from arrbot.ai.llm import ToolSpec, Turn
 
     sent = []
 
@@ -599,7 +595,7 @@ def test_search_again_finds_title_monitors_and_searches_missing_episodes(tmp_pat
 
 
 def test_series_job_one_start_message_and_one_summary(tmp_path):
-    from arrbot.tracker import Tracker as Tr
+    from arrbot.core.tracker import Tracker as Tr
 
     fr, fs, radarr, sonarr, store = make(tmp_path)
     sent = []
@@ -639,8 +635,8 @@ def test_series_job_one_start_message_and_one_summary(tmp_path):
 
 
 def test_mute_collects_messages_and_sums_up(tmp_path):
-    from arrbot.tools import mute
-    from arrbot.tracker import Tracker as Tr
+    from arrbot.ai.tools import mute
+    from arrbot.core.tracker import Tracker as Tr
 
     fr, fs, radarr, sonarr, store = make(tmp_path)
     sent = []
@@ -664,7 +660,7 @@ def test_mute_collects_messages_and_sums_up(tmp_path):
 
 
 def test_notification_settings_skip_start_messages(tmp_path):
-    from arrbot.tracker import Tracker as Tr
+    from arrbot.core.tracker import Tracker as Tr
 
     fr, fs, radarr, sonarr, store = make(tmp_path)
     sent = []
@@ -688,7 +684,7 @@ def test_notification_settings_skip_start_messages(tmp_path):
 
 
 def test_debug_log_records_message_tools_and_requests(tmp_path):
-    from arrbot import debuglog
+    from arrbot.core import debuglog
 
     fr, fs, radarr, sonarr, store = make(tmp_path)
     tools = ToolRunner(radarr, sonarr, store, "released")
@@ -710,7 +706,7 @@ def test_debug_log_records_message_tools_and_requests(tmp_path):
 
 
 def test_diagnose_explains_why_nothing_was_loaded():
-    from arrbot import diagnose
+    from arrbot.core import diagnose
 
     assert diagnose.grabbed("Season search completed. 0 reports downloaded.") == 0
     assert diagnose.grabbed("Episode search completed. 3 reports downloaded.") == 3
@@ -752,7 +748,7 @@ def test_diagnose_explains_why_nothing_was_loaded():
 
 
 def test_search_command_is_watched_until_done(tmp_path):
-    from arrbot import debuglog
+    from arrbot.core import debuglog
 
     calls = []
 
@@ -783,7 +779,7 @@ def test_search_command_is_watched_until_done(tmp_path):
         finally:
             debuglog.LOG.end(token)
         await sonarr.command("RefreshSeries", seriesId=5)  # no chat, no search: not watched
-        from arrbot.arr import _WATCHERS
+        from arrbot.sources.arr import _WATCHERS
         await asyncio.gather(*list(_WATCHERS))
 
     asyncio.run(go())
@@ -808,7 +804,7 @@ def test_agent_knows_what_it_sent_outside_the_chat(tmp_path):
 
 
 def test_agent_remembers_suggestions_shown_as_buttons(tmp_path):
-    from arrbot.tools import Candidate, Flow, Step
+    from arrbot.ai.tools import Candidate, Flow, Step
 
     fr, fs, radarr, sonarr, store = make(tmp_path)
     tools = ToolRunner(radarr, sonarr, store, "released")
@@ -817,7 +813,7 @@ def test_agent_remembers_suggestions_shown_as_buttons(tmp_path):
         flow = Flow("f1", chat_id, Candidate("movie", 0, "Buch", None), stage="book")
         flow.step = Step("📚 1. Limit – Frank Schätzing 2. Der Schwarm", [("x", "s0")])
         tools._outbox.setdefault(chat_id, []).append(flow)
-        from arrbot.tools import Final
+        from arrbot.ai.tools import Final
         return Final("")
 
     tools._t_book_suggest = fake_tool

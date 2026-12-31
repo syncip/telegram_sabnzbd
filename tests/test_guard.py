@@ -3,9 +3,9 @@
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from arrbot import activity, guard, monthly
-from arrbot.recipes import Recipe
-from arrbot.users import BLOCKED, USER, UserStore
+from arrbot.core import activity, guard, monthly
+from arrbot.ai.recipes import Recipe
+from arrbot.core.users import BLOCKED, USER, UserStore
 
 T0 = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
 TZ = ZoneInfo("Europe/Berlin")

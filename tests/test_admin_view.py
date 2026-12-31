@@ -4,11 +4,13 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from arrbot import activity, admin, guard, toolgroups
-from arrbot.agent import PRICES
-from arrbot.llm import ToolCall
-from arrbot.tools import ToolRunner, View
-from arrbot.users import BLOCKED, PENDING, UserStore
+from arrbot.ai import toolgroups
+from arrbot.bot import admin
+from arrbot.core import activity, guard
+from arrbot.ai.agent import PRICES
+from arrbot.ai.llm import ToolCall
+from arrbot.ai.tools import ToolRunner, View
+from arrbot.core.users import BLOCKED, PENDING, UserStore
 
 from .test_features import make
 

@@ -6,9 +6,10 @@ from zoneinfo import ZoneInfo
 
 from telegram.error import BadRequest, RetryAfter
 
-from arrbot import downloads, live
-from arrbot.sabnzbd import SabQueue, SabSlot
-from arrbot.state import Store, utcnow
+from arrbot.bot import live
+from arrbot.core import downloads
+from arrbot.sources.sabnzbd import SabQueue, SabSlot
+from arrbot.core.state import Store, utcnow
 
 from .test_bot import make
 

@@ -4,14 +4,14 @@ import asyncio
 
 import httpx
 
-from arrbot.agent import Agent
-from arrbot.arr import Radarr
+from arrbot.ai.agent import Agent
+from arrbot.sources.arr import Radarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall, Turn
-from arrbot.profiles import ProfileStore, render
-from arrbot.state import Store
-from arrbot.tmdb import TMDB
-from arrbot.tools import Offer, ToolRunner, View
+from arrbot.ai.llm import ToolCall, Turn
+from arrbot.core.profiles import ProfileStore, render
+from arrbot.core.state import Store
+from arrbot.sources.tmdb import TMDB
+from arrbot.ai.tools import Offer, ToolRunner, View
 
 from .test_bot import ScriptedLLM
 

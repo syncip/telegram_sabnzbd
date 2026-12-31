@@ -4,14 +4,15 @@ import asyncio
 
 import httpx
 
-from arrbot import plex, recommend
-from arrbot.arr import Radarr
+from arrbot.core import recommend
+from arrbot.sources import plex
+from arrbot.sources.arr import Radarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall
-from arrbot.profiles import ProfileStore
-from arrbot.state import Store
-from arrbot.tmdb import TMDB, Recommendation
-from arrbot.tools import Offer, ToolRunner
+from arrbot.ai.llm import ToolCall
+from arrbot.core.profiles import ProfileStore
+from arrbot.core.state import Store
+from arrbot.sources.tmdb import TMDB, Recommendation
+from arrbot.ai.tools import Offer, ToolRunner
 
 
 def rec(i, title, genres, rating=7.5, votes=5000, year=2020):

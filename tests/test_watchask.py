@@ -3,11 +3,11 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from arrbot import langpick, watchask
-from arrbot.cleanup import RuleStore
-from arrbot.media import Report, Title
-from arrbot.tools import Candidate, Flow, ToolRunner
-from arrbot.state import Store
+from arrbot.core import langpick, watchask
+from arrbot.core.cleanup import RuleStore
+from arrbot.core.media import Report, Title
+from arrbot.ai.tools import Candidate, Flow, ToolRunner
+from arrbot.core.state import Store
 
 ADMIN = 1
 NOW = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
@@ -75,7 +75,7 @@ def test_flow_delete_and_keep(tmp_path):
     tools = ToolRunner(FakeRadarr(), None, Store(str(tmp_path)), "released")
     tools.cleanup = RuleStore(str(tmp_path))
     t = movie(1, "Dune", 5)
-    from arrbot import mediamgr
+    from arrbot.core import mediamgr
 
     def ask_flow():
         a = watchask.Ask(t, [mediamgr.whole(t)])

@@ -1,7 +1,7 @@
 """Token saving: only the tools a message needs (offline)."""
 
-from arrbot import toolgroups
-from arrbot.tools import build_admin_specs, build_specs
+from arrbot.ai import toolgroups
+from arrbot.ai.tools import build_admin_specs, build_specs
 
 
 def names(text, admin=False):

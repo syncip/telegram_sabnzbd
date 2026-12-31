@@ -2,10 +2,10 @@
 
 import asyncio
 
-from arrbot import approval
-from arrbot.state import Store
-from arrbot.tools import Candidate, Flow, Held, ToolRunner
-from arrbot.users import UserStore
+from arrbot.core import approval
+from arrbot.core.state import Store
+from arrbot.ai.tools import Candidate, Flow, Held, ToolRunner
+from arrbot.core.users import UserStore
 
 from .test_extras import radarr
 
@@ -118,7 +118,7 @@ def test_admin_never_waits_and_reject_removes(tmp_path):
 def test_buttons_survive_restart(tmp_path):
     import json
 
-    from arrbot.tools import Offer, Step
+    from arrbot.ai.tools import Offer, Step
 
     fake, tools, asked, told = setup(tmp_path, [])
     tools.offers["o1"] = Offer("o1", 2, [Candidate("movie", 1, "Dune", 2021, genres=["Drama"])], message_id=5, bulk=True)

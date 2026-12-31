@@ -6,9 +6,10 @@ import json
 import httpx
 import pytest
 
-from arrbot import fmt, urlinfo
-from arrbot.llm import ToolCall
-from arrbot.tools import ToolRunner
+from arrbot.bot import fmt
+from arrbot.sources import urlinfo
+from arrbot.ai.llm import ToolCall
+from arrbot.ai.tools import ToolRunner
 from tests.test_bot import make
 
 LETTERBOXD = """<html><head>

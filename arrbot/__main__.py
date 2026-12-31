@@ -4,7 +4,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from .bot import build_app
+from .bot.app import build_app
 from .config import load_config
 
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"

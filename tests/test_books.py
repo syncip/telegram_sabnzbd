@@ -5,12 +5,12 @@ import json
 
 import httpx
 
-from arrbot import books
-from arrbot.chaptarr import Chaptarr
+from arrbot.core import books
+from arrbot.sources.chaptarr import Chaptarr
 from arrbot.config import ArrConfig
-from arrbot.llm import ToolCall
-from arrbot.state import Store
-from arrbot.tools import Flow, ToolRunner, View
+from arrbot.ai.llm import ToolCall
+from arrbot.core.state import Store
+from arrbot.ai.tools import Flow, ToolRunner, View
 
 CHAT = 5
 
@@ -143,7 +143,7 @@ def fake_ops():
 def test_chaptarr_in_check_health_downloads_disk(tmp_path):
     from datetime import timezone
 
-    from arrbot import arrhealth, downloads, extras, health
+    from arrbot.core import arrhealth, downloads, extras, health
 
     ch = fake_ops()
     checks = asyncio.run(health.run_checks(bot=None, provider=None, model="", radarr=None, sonarr=None, sab=None,
@@ -292,7 +292,7 @@ def test_metadata_still_prepared_then_found(tmp_path):
 
     async def req(method, path, **kw):
         if path == "/book/import":
-            from arrbot.arr import ArrError
+            from arrbot.sources.arr import ArrError
             raise ArrError("Chaptarr POST /book/import -> HTTP 400: Failed to import book: The author and requested "
                            "book are being prepared by the metadata server. Chaptarr saved your request")
         if path == "/book" and method == "GET" and prepared["done"]:
@@ -337,7 +337,7 @@ def test_suggestions_checked_mine_left_out_recent_filtered(tmp_path):
 def test_book_charts_from_open_library():
     import httpx as hx
 
-    from arrbot import booklists
+    from arrbot.sources import booklists
 
     def handler(req):
         if req.url.path == "/search.json":
@@ -545,7 +545,7 @@ def test_suggestions_at_most_five_and_says_so(tmp_path):
 
 
 def test_asked_count_and_too_many():
-    from arrbot.tooltypes import asked_count, too_many
+    from arrbot.ai.tooltypes import asked_count, too_many
     assert asked_count("Schlage mir 10 weitere vor") == 10
     assert asked_count("zeig mir zehn Filme wie Alien") == 10
     assert asked_count("die Top 20 Serien 2024") == 20

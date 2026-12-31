@@ -2,13 +2,13 @@
 
 import asyncio
 
-from arrbot import together
-from arrbot.llm import ToolCall
-from arrbot.plex import Account, Item
-from arrbot.profiles import ProfileStore
-from arrbot.state import Store
-from arrbot.tools import ToolRunner
-from arrbot.users import UserStore
+from arrbot.core import together
+from arrbot.ai.llm import ToolCall
+from arrbot.sources.plex import Account, Item
+from arrbot.core.profiles import ProfileStore
+from arrbot.core.state import Store
+from arrbot.ai.tools import ToolRunner
+from arrbot.core.users import UserStore
 
 
 class FakePlex:
@@ -55,7 +55,7 @@ def test_together_skips_seen_and_avoided(tmp_path):
 
 
 def test_fit_prefers_titles_both_like():
-    from arrbot.profiles import Prefs, Profile
+    from arrbot.core.profiles import Prefs, Profile
 
     def prof(genres, avoid=()):
         return Profile(1, Prefs(avoid=list(avoid)), genres, {}, {}, None, set(), set())

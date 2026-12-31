@@ -5,10 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from arrbot.llm import ToolCall
-from arrbot.state import Store
-from arrbot.tools import ArrError, Candidate, Flow, ToolRunner
-from arrbot.users import BLOCKED, PENDING, USER, UserStore
+from arrbot.ai.llm import ToolCall
+from arrbot.core.state import Store
+from arrbot.ai.tools import ArrError, Candidate, Flow, ToolRunner
+from arrbot.core.users import BLOCKED, PENDING, USER, UserStore
 
 ADMIN, SARAH, TOM, NEW = 1, 2, 3, 4
 
@@ -117,7 +117,7 @@ def test_title_limits_per_day(tmp_path):
 def test_episode_limit_asks_for_less():
     users = UserStore.__new__(UserStore)  # no file needed for the maths
     users.users, users.defaults, users.admin_id = {}, {"folgen_woche": 20}, ADMIN
-    from arrbot.users import User
+    from arrbot.core.users import User
 
     users.users[SARAH] = User(SARAH, "Sarah", USER, "x")
     users.save = lambda: None
