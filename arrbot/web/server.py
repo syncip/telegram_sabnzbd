@@ -182,6 +182,13 @@ def gb(size: float | None) -> str:
 
 
 def poster(item: dict) -> str:
+    """Titles of the library: through /bild (Radarr's own copy, no foreign server needed). New ones: from TMDB/TheTVDB."""
+    if item.get("id") and (item.get("tmdbId") or item.get("tvdbId")):
+        return f"/bild/{'series' if item.get('tvdbId') else 'movie'}/{item['id']}"
+    return remote_poster(item)
+
+
+def remote_poster(item: dict) -> str:
     for i in item.get("images") or []:
         if i.get("coverType") == "poster" and str(i.get("remoteUrl") or "").startswith("https://"):
             return str(i["remoteUrl"]).replace("/t/p/original/", "/t/p/w342/")

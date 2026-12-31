@@ -78,6 +78,18 @@ class _ArrBase:
             return None
         return r.json()
 
+    async def poster(self, item_id: int) -> tuple[bytes, str] | None:
+        """The poster Radarr/Sonarr keeps itself: (image, media type)."""
+        for name in ("poster-500.jpg", "poster.jpg"):
+            try:
+                r = await self._http.get(f"/mediacover/{item_id}/{name}", timeout=10.0, follow_redirects=True)
+            except httpx.HTTPError:
+                return None
+            kind = r.headers.get("content-type", "").split(";")[0].strip().lower()
+            if r.status_code == 200 and r.content and kind in ("image/jpeg", "image/png", "image/webp"):
+                return r.content, kind
+        return None
+
     # ---- shared helpers -------------------------------------------------
     async def quality_profiles(self) -> list[dict]:
         if self._profiles is None:

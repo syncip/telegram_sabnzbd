@@ -4,8 +4,13 @@ All titles are made up. Use `world.install(monkeypatch)`: every httpx client wit
 
 from __future__ import annotations
 
+import functools
 import json
+import math
+import random
 import re
+import struct
+import zlib
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -37,10 +42,34 @@ def release(title, res=1080, langs=("German",), size=8.0, why=(), indexer="Schat
             "languages": [{"id": LANG.get(x, 0), "name": x} for x in langs]}
 
 
+@functools.cache
+def picture(n: int, w=220, h=330) -> bytes:
+    """An invented poster: evening sky, sun, two ranges of hills."""
+    r = random.Random(n)
+    top, low, sun = ([r.randint(*x) for _ in range(3)] for x in ((20, 110), (120, 235), (225, 255)))
+    x0, y0, size = r.randint(40, 180), r.randint(70, 170), r.randint(18, 44)
+    waves = [(r.uniform(.01, .04), r.uniform(0, 6), r.randint(8, 30), base) for base in (210, 265)]
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            px = [int(a + (b - a) * y / h) for a, b in zip(top, low)]
+            if (x - x0) ** 2 + (y - y0) ** 2 < size ** 2:
+                px = sun
+            for i, (f, s, amp, base) in enumerate(waves):
+                if y > base + amp * math.sin(x * f + s):
+                    px = [v // (2 + 2 * i) for v in top]
+            raw += bytes(px)
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))  # noqa: E731
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) \
+        + chunk(b"IEND", b"")
+
+
 class FakeWorld:
     def __init__(self):
         self.next = 1000
         self.calls: list[tuple[str, str, str]] = []  # (host, method, path)
+        self.no_poster: set[int] = set()
         self.down: set[str] = set()  # hosts that do not answer
         self.commands: list[tuple[str, dict]] = []
         self.deleted: list[tuple[str, str]] = []
@@ -293,6 +322,9 @@ class FakeWorld:
     def _arr(self, app, method, path, q, body, req):
         p = path.removeprefix("/api/v3")
         radarr = app == "radarr"
+        if m := re.fullmatch(r"/mediacover/(\d+)/poster-500.jpg", p):
+            return httpx.Response(200, content=picture(int(m[1])), headers={"content-type": "image/png"}) if int(m[1]) not in self.no_poster \
+                else httpx.Response(404)
         if p == "/system/status":
             return {"version": "5.0", "appName": app}
         if p == "/qualityprofile":

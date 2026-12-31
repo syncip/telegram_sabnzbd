@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Iterator
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from starlette.exceptions import HTTPException
 
 from ..ai.tools import resume_search
@@ -17,7 +17,8 @@ from ..core.overview import LOADING, PAUSED, PROBLEM, SEARCHING, UPCOMING, Wish,
 from ..core.state import utcnow
 from ..sources.arr import ArrError
 from ..sources.sabnzbd import SabError
-from .server import Ctx, admin, ctx
+from ..sources.tmdb import TmdbError
+from .server import Ctx, admin, ctx, remote_poster
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -296,6 +297,28 @@ def author(b: dict) -> str:
 
 def book_there(b: dict) -> bool:
     return bool((b.get("statistics") or {}).get("bookFileCount"))
+
+
+@router.get("/bild/{kind}/{arr_id}")
+async def image(kind: str, arr_id: int, c: Ctx = Depends(ctx)) -> Response:
+    """The poster of a title: Radarr's/Sonarr's copy, else where they got it from, else TMDB."""
+    if kind not in ("movie", "series"):
+        raise HTTPException(404, "Dieses Bild gibt es nicht.")
+    keep = {"Cache-Control": "private, max-age=86400"}
+    svc = c.tools._svc(kind)
+    if got := await svc.poster(arr_id):
+        return Response(got[0], media_type=got[1], headers=keep)
+    item = next((x for x in await (c.view.movies() if kind == "movie" else c.view.series()) if x["id"] == arr_id), {})
+    url = remote_poster(item)
+    if not url and c.hub.tmdb and item.get("tmdbId"):
+        try:
+            path = (await c.hub.tmdb._get(f"/{'movie' if kind == 'movie' else 'tv'}/{item['tmdbId']}")).get("poster_path")
+            url = f"https://image.tmdb.org/t/p/w342{path}" if path else ""
+        except TmdbError:
+            url = ""
+    if not url:
+        return Response(status_code=404, headers={"Cache-Control": "private, max-age=3600"})
+    return RedirectResponse(url, 302, headers=keep)
 
 
 # ---- one title ----------------------------------------------------------------------------------------------------------------

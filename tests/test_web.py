@@ -187,3 +187,24 @@ def test_restart_page(tmp_path, monkeypatch):
         w.site.hub = w.hub
 
     Web(tmp_path, monkeypatch).run(go)
+
+
+def test_posters(tmp_path, monkeypatch):
+    async def go(w):
+        i = w.world.ids["Das letzte Stellwerk"]
+        assert f'src="/bild/movie/{i}"' in (await w.lena.get(f"/titel/movie/{i}")).text
+        r = await w.lena.get(f"/bild/movie/{i}")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+        assert (await w.lena.get(f"/bild/series/{w.world.ids['Hafenlichter']}")).status_code == 200
+        w.world.no_poster.add(i)  # Radarr has none: from where Radarr knows it, else nothing (the page shows the title instead)
+        w.world.movies[i]["images"] = [{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/a.jpg"}]
+        w.site.view.forget()
+        r = await w.lena.get(f"/bild/movie/{i}")
+        assert r.status_code == 302 and r.headers["location"] == "https://image.tmdb.org/t/p/w342/a.jpg"
+        w.world.movies[i]["images"] = []
+        w.site.view.forget()
+        assert (await w.lena.get(f"/bild/movie/{i}")).status_code == 404
+        w.lena.http.cookies.clear()
+        assert (await w.lena.get(f"/bild/movie/{i}")).status_code != 200
+
+    Web(tmp_path, monkeypatch).run(go)
