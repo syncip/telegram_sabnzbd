@@ -80,9 +80,13 @@ Doppeltes löscht Jellyfin nur, wenn die Dateien in verschiedenen Ordnern liegen
 ### Zustand
 
 Zeigt, was nicht stimmt, warum und was hilft: Dienste, die nicht antworten, Warnungen von Radarr, Sonarr und Chaptarr auf Deutsch erklärt, wenig
-Speicherplatz, hängende oder nicht überwachte Wünsche, Bücher-Ordner, Abgleich, Updates. Dazu gibt es Links an die richtige Stelle und, wo es
+Speicherplatz, hängende oder nicht überwachte Wünsche, Bücher-Ordner, Abgleich, Updates, ein Usenet-Server, den SABnzbd nicht erreicht, Titel auf
+einem fehlenden Ordner und Downloads, die in der Bibliothek landen. Dazu gibt es Links an die richtige Stelle und, wo es
 geht, einen Knopf zum Beheben. Was sich von selbst repariert hat, steht darunter. Weitere Reiter: Verbrauch mit Limit-Empfehlung, Monatsbericht,
 Aktivität, Freigaben und Nachfragen, Protokoll, Version.
+
+**Hängende Downloads:** Unter *Downloads* steht, warum ein fertiger Film, eine Serie oder ein Buch nicht übernommen wird. „Trotzdem übernehmen“ ordnet die
+Dateien dem gewünschten Titel zu, bei Sammlungen nur die passende. „Andere Version laden“ löscht den Download und sucht neu.
 
 **Links zu Radarr & Co.:** Steht in den Einstellungen ein Docker-Name (`http://radarr:7878`), nimmt die Seite den Rechner, auf dem sie selbst läuft,
 und denselben Port. Passt das nicht, trägst du die Adressen unter *Einstellungen → Überwachung und System → Adressen zum Öffnen* ein (`LINKS`).

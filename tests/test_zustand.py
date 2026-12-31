@@ -199,3 +199,59 @@ def test_say_links_to_the_page(go):
         assert 'href="/zustand/verbrauch"' in html and "<b>Groß</b>" in html
 
     go(t)
+
+
+def test_usenet_server_out_of_reach(go):
+    async def t(w):
+        import time
+        w.world.sab_warnings = [{"type": "WARNING", "text": "Verbindung fehlgeschlagen: timed out 13@news.example.nl:563", "time": time.time() - 9000}]
+        assert "erreicht" not in (await w.admin.get("/zustand")).text  # long over
+        w.world.sab_warnings[0]["time"] = time.time() - 30
+        html = (await w.admin.post("/zustand/pruefen")).text
+        assert "SABnzbd erreicht news.example.nl nicht" in html and "neu zu starten" in html and "13@" not in html
+        w.world.start("radarr", w.world.movies[w.world.ids["Rote Erde"]], "Rote.Erde.1080p", size=9)  # it does load: no alarm
+        w.hub.condition.forget()
+        assert "SABnzbd erreicht" not in (await w.admin.get("/zustand/teil")).text
+
+    go(t)
+
+
+def test_missing_folder_names_the_series_and_mixed_library(go):
+    async def t(w):
+        s = w.world.shows[w.world.ids["Hafenlichter"]]
+        s["path"] = "/media/alt/tv/Hafenlichter"
+        w.world.warnings["sonarr"] = [{"source": "RootFolderCheck", "type": "error", "message": "Missing root folder: /media/alt/tv"}]
+        w.world.unmapped["sonarr"] = [{"name": f"Serie.S01E{i:02}.German.1080p.WEB.x264-GRP", "path": "/tv/x"} for i in range(25)] + [{"name": "Alte Serie", "path": "/tv/y"}]
+        html = (await w.admin.get("/zustand")).text
+        assert "1 Titel zeigt noch darauf: Hafenlichter." in html and "Zuerst nachsehen, wo die Dateien liegen" in html
+        assert "25 Download-Ordner liegen in der Bibliothek" in html and "fertig/serien" in html
+
+    go(t)
+
+
+def stuck_book(w, *files, message="Couldn't find similar book for x.epub"):
+    w.world.book(701, "Die Flüsse: Roman", "Ben Beispiel")
+    b = w.world.books[701]
+    w.world.queue["chaptarr"] = [{"id": 9, "bookId": 701, "authorId": 5, "downloadId": "nzo9", "size": 100, "sizeleft": 0, "status": "completed", "book": b, "author": b["author"],
+                                  "trackedDownloadState": "importPending", "trackedDownloadStatus": "warning", "statusMessages": [{"title": "x", "messages": [message]}]}]
+    w.world.book_import = [{"path": f"/downloads/books/{n}", "quality": {"quality": {"id": 3}}, "book": {"id": known} if known else None, "rejections": []} for n, known in files]
+
+
+def test_stuck_book_says_why_and_is_taken_over(go):
+    async def t(w):
+        w.hub.tools.chaptarr or pytest.skip("ohne Chaptarr")
+        stuck_book(w, ("Ben Beispiel - 01 Die Flüsse.epub", None), ("Ben Beispiel - 02 Schwarzer Mond.epub", None), ("Ben Beispiel - 03.epub", 999))
+        html = (await w.admin.get("/downloads")).text
+        assert "Buch nicht sicher erkannt" in html and "Meldung: Couldn&#39;t find similar" in html and "Problem beim Download" not in html and "/activity/queue" in html
+        assert "nicht dein Titel" in (await w.lena.post("/downloads/nzo9/uebernehmen")).text
+        r = await w.admin.post("/downloads/nzo9/uebernehmen")
+        assert "Chaptarr übernimmt" in r.text
+        (_, cmd), = [c for c in w.world.commands if c[0] == "chaptarr"]
+        assert [(f["path"], f["bookId"], f["downloadId"]) for f in cmd["files"]] == [("/downloads/books/Ben Beispiel - 01 Die Flüsse.epub", 701, "nzo9")]  # not the other volumes
+        stuck_book(w, ("a.epub", None), ("b.epub", None), message="Something new")
+        w.site.view.forget()
+        assert "Fertig geladen, aber Chaptarr übernimmt es nicht" in (await w.admin.get("/downloads")).text
+        assert "eindeutig" in (await w.admin.post("/downloads/nzo9/uebernehmen")).text
+        assert "eine andere wird gesucht" in (await w.admin.post("/downloads/nzo9/andere")).text and not w.world.queue["chaptarr"]
+
+    go(t)

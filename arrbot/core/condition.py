@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from .. import version
 from ..sources.arr import ArrError
 from ..sources.plex import PlexError
+from ..sources.sabnzbd import SabError
 from . import arrhealth, dupes, extras, health, tidy
 from .compare import OK
 from .overview import PROBLEM, SEARCHING
@@ -24,6 +27,11 @@ BAD, WARN, HINT = "bad", "warn", "off"
 LONG = 8  # tries after which a wish needs a second look
 SHOWN = 8  # wishes with a problem, one by one
 HEALED = 20  # what was repaired without anybody asking
+
+RECENT = 15 * 60  # seconds: older complaints of SABnzbd are over
+NO_LINE = re.compile(r"timed? ?out|connect|verbind|refused|resolve|unreachable|erreich", re.I)
+MIXED = 20  # so many folders named like a release are no accident
+RELEASE = re.compile(r"(?:480|576|720|1080|2160)[pi]\b.*-\w+$|[ ._-][xh]\.?26[45]\b|web-?(?:dl|rip)|blu-?ray|hdtv|dvdrip", re.I)
 
 SETTINGS = {"Radarr": "radarr", "Sonarr": "sonarr", "Chaptarr": "chaptarr", "SABnzbd": "sab", "TMDB": "tmdb", "Plex": "medien", "Jellyfin": "medien"}
 WHERE = {"indexers": "/settings/indexers", "clients": "/settings/downloadclients"}
@@ -70,13 +78,14 @@ def _why(name: str, detail: str) -> str:
 
 async def look(hub: Any, view: Any) -> State:
     out = State()
-    checks, warnings, disks, wishes = await asyncio.gather(
+    checks, warnings, disks, wishes, usenet, mixed = await asyncio.gather(
         health.run_checks(bot=None, provider=None, model="", radarr=hub.radarr, sonarr=hub.sonarr, sab=hub.sab, tmdb=hub.tmdb,
                           plex=hub.plex_probe(), light=True, chaptarr=hub.tools.chaptarr),
-        _warnings(hub), extras.disks(hub.radarr, hub.sonarr, hub.tools.chaptarr), _wishes(view))
+        _warnings(hub), extras.disks(hub.radarr, hub.sonarr, hub.tools.chaptarr), _wishes(view),
+        _usenet(hub), _mixed(hub))
     _services(hub, out, checks)
     _missing(hub, out)
-    out.points += warnings
+    out.points += usenet + warnings + mixed
     low = extras.low_disks(disks, hub.cfg.disk_warn_gb)
     for d in low:
         out.points.append(Point(BAD, "Wenig Speicherplatz", f"{d.path}: nur noch {dupes.size_text(d.free)} frei.",
@@ -106,6 +115,57 @@ async def _wishes(view: Any) -> list[Any]:
     except (ArrError, PlexError) as e:
         log.info("Zustand: Wünsche nicht lesbar: %s", e)
         return []
+
+
+async def _usenet(hub: Any) -> list[Point]:
+    """SABnzbd runs, but gets no connection to the news server: nothing loads, and nobody says so."""
+    if hub.sab is None:
+        return []
+    try:
+        said, queue = await asyncio.gather(hub.sab.warnings(), hub.sab.queue())
+    except SabError:
+        return []
+    new = [t for t, at in said if at > time.time() - RECENT and NO_LINE.search(t)]
+    if not new or queue.speed_kbps > 1:
+        return []
+    server = re.search(r"@([\w.-]+)", new[-1])
+    return [Point(BAD, f"SABnzbd erreicht {server[1] if server else 'den Usenet-Server'} nicht", re.sub(r"\d+@", "", new[-1])[:200] + (
+        f" {len(queue.slots)} Downloads warten." if queue.slots else ""),
+        "Meist hilft es, den Container von SABnzbd neu zu starten, bei einem VPN auch den. Danach in SABnzbd unter „Server“ den Server testen: Adresse, Zugang, Zahl der Verbindungen.",
+        [("SABnzbd öffnen", "app:sab"), ("Server prüfen", "app:sab/config/server/")])]
+
+
+async def _mixed(hub: Any) -> list[Point]:
+    """Finished downloads in the library folder: the media server shows them a second time."""
+    out = []
+    for svc in (hub.radarr, hub.sonarr):
+        try:
+            roots = await svc.root_folders() if svc else []
+        except ArrError:
+            continue
+        for r in roots:
+            n = sum(bool(RELEASE.search(str(u.get("name") or ""))) for u in r.get("unmappedFolders") or [])
+            if n >= MIXED:
+                out.append(Point(WARN, f"{n} Download-Ordner liegen in der Bibliothek", f"{svc.kind} speichert in {r.get('path')}, und dort landen offenbar auch die fertigen Downloads. "
+                                 "Der Medienserver zeigt sie dann doppelt.", "In SABnzbd unter „Kategorien“ einen eigenen Ordner eintragen, zum Beispiel fertig/"
+                                 f"{'filme' if svc is hub.radarr else 'serien'}. Bestehende Ordner nicht ungesehen löschen: Manche sind vielleicht die einzige Kopie.",
+                                 [("Kategorien in SABnzbd", "app:sab/config/categories/"), ("Doppeltes ansehen", "/aufraeumen?liste=doppelt")]))
+    return out
+
+
+async def _homeless(svc: Any, message: str) -> str:
+    """Which titles still point to a root folder that is gone."""
+    gone = [p.strip().rstrip("/\\") for p in message.partition(":")[2].split(",") if p.strip()]
+    if not gone or not hasattr(svc, "library"):
+        return ""
+    try:
+        items = await svc.library()
+    except ArrError:
+        return ""
+    hit = [str(i.get("title") or i.get("authorName") or "?") for i in items if any(str(i.get("path") or "").startswith((g + "/", g + "\\")) for g in gone)]
+    if not hit:
+        return "Kein Titel nutzt ihn mehr. Vielleicht zeigt noch eine Importliste darauf."
+    return f"{len(hit)} Titel {'zeigt' if len(hit) == 1 else 'zeigen'} noch darauf: {', '.join(hit[:8])}" + (f" und {len(hit) - 8} weitere." if len(hit) > 8 else ".")
 
 
 def _services(hub: Any, out: State, checks: list[health.Check]) -> None:
@@ -148,6 +208,12 @@ async def _warnings(hub: Any) -> list[Point]:
                 continue
             setting = arrhealth.is_setting(i.source, i.message)
             text = (arrhealth.EXPLAIN_SETTING if setting else arrhealth.EXPLAIN).get(i.source, "").format(svc=svc.kind)
+            advice = ""
+            if i.source == "RootFolderCheck" and not setting:
+                if who := await _homeless(svc, i.message):
+                    text += " " + who
+                advice = (f"Zuerst nachsehen, wo die Dateien liegen, und sie in den richtigen Ordner verschieben. Dann in {svc.kind} die Titel markieren, „Edit“ wählen, den neuen "
+                          "Ordner eintragen und die Frage nach dem Verschieben mit Nein beantworten.")
             what = arrhealth.AUTO_FIX.get(i.source)
             fix = None
             if i.source == "IndexerCategories" and i.indexer_id is not None:
@@ -158,7 +224,7 @@ async def _warnings(hub: Any) -> list[Point]:
             if i.wiki.startswith("https://"):
                 links.append(("Hilfe dazu", i.wiki))
             out.append(Point(BAD if i.kind == "error" else HINT if i.source == "UpdateCheck" or i.kind == "notice" else WARN,
-                             f"{svc.kind}: {i.message}", text, links=links, fix=fix, mute=i.mute_key))
+                             f"{svc.kind}: {i.message}", text, advice, links=links, fix=fix, mute=i.mute_key))
         return out
 
     return [p for part in await asyncio.gather(*(one(s) for s in hub.arr_services.values())) for p in part]

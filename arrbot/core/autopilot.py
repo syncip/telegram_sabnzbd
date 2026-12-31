@@ -26,7 +26,7 @@ from ..sources.arr import ArrError
 from .german import _langs
 from .langpick import SOFT, _grabbable, _res, _texts
 from .manage import _ep
-from ..sources.newznab import IndexerError, Newznab, Nzb
+from ..sources.newznab import IndexerError, Newznab, Nzb, match_book
 from ..sources.sabnzbd import SabError
 from .state import Store, Tracked, utcnow
 
@@ -740,9 +740,16 @@ class Autopilot:
                 if eps and other in (None, recs[0]["seriesId"]):
                     files.append({"seriesId": recs[0]["seriesId"], "episodeIds": eps})
                     files[-1].update({k: i[k] for k in keep if i.get(k) is not None})
-        else:  # Chaptarr
+        else:  # Chaptarr: a collection holds other books too, they must not all become this one
+            want = {q.get("bookId") for q in recs}
+            book = recs[0].get("book") or {}
             for i in items:
-                files.append({"authorId": recs[0].get("authorId"), "bookId": recs[0].get("bookId"),
+                name = re.split(r"[\\/]", i["path"])[-1]
+                known = (i.get("book") or {}).get("id")
+                if (known and known not in want) or (not known and len(items) > 1 and not match_book(
+                        name, book.get("title") or "", (recs[0].get("author") or {}).get("authorName") or "")):
+                    continue
+                files.append({"authorId": recs[0].get("authorId"), "bookId": known or recs[0].get("bookId"),
                               "foreignEditionId": i.get("foreignEditionId")})
                 files[-1].update({k: i[k] for k in ("path", "quality", "releaseGroup", "indexerFlags")
                                   if i.get(k) is not None})

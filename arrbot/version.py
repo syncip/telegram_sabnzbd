@@ -14,9 +14,12 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-__version__ = "3.3.0"
+__version__ = "3.3.1"
 
 CHANGES = {
+    "3.3.1": "📥 Hängt ein fertiger Download, steht jetzt da, warum, mit der Meldung des Programms. Neu ist der Knopf „Trotzdem übernehmen“, "
+             "und beides geht auch bei Büchern. 🩺 „Zustand“ erkennt zusätzlich, wenn SABnzbd den Usenet-Server nicht erreicht, welche Titel auf einen "
+             "fehlenden Ordner zeigen und wenn fertige Downloads in der Bibliothek landen",
     "3.3.0": "🧹 „Doppelt“ öffnet sofort: Gesucht wird im Hintergrund, mit viel weniger Anfragen an Plex. Doppelte Bücher sind dabei. "
              "Die Auswahl ist jetzt gestuft: erst, was sein muss (Ton, Auflösung von/bis, Größe), dann, was davon das Beste ist. "
              "Neu ist der Kompromiss: die kleinste Datei, deren Bild noch gut genug ist. Zu jeder Datei steht, warum sie geht. "

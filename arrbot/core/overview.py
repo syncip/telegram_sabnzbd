@@ -222,7 +222,7 @@ class Overview:
             one = downloads.combine(items, snap.jobs.get(items[0].key))
             w.pct, w.eta = one.pct, one.eta or ""
             w.state = PROBLEM if one.state == downloads.PROBLEM else LOADING
-            w.why = downloads.problem_text(one.problems[0] if one.problems else "") if w.state == PROBLEM else one.eta or "lädt"
+            w.why = downloads.explain(one)[0] if w.state == PROBLEM else one.eta or "lädt"
         elif w.state == SEARCHING and day and day > utcnow():
             w.state, w.day = UPCOMING, day.date()
             w.why = f"erscheint am {self.long(w.day)}"
@@ -249,7 +249,7 @@ class Overview:
             one = downloads.combine(loading[key], snap.jobs.get(key))
             w.pct, w.eta = one.pct, one.eta or ""
             w.state = PROBLEM if one.state == downloads.PROBLEM else LOADING
-            w.why = (downloads.problem_text(one.problems[0] if one.problems else "") if w.state == PROBLEM
+            w.why = (downloads.explain(one)[0] if w.state == PROBLEM
                      else {downloads.IMPORTING: "wird einsortiert", downloads.PAUSED: "angehalten in SABnzbd",
                            downloads.QUEUED: "wartet in SABnzbd"}.get(one.state, one.eta or "lädt"))
             return w

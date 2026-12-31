@@ -99,6 +99,8 @@ class FakeWorld:
         # indexers: what they say about their limits (None: they say nothing)
         self.ix = {"ix1": {"key": "eins", "hits": 40, "max": 200, "grabs": 5, "gmax": 50, "say": True, "error": None},
                    "ix2": {"key": "zwei", "hits": 0, "max": 100, "grabs": 0, "gmax": 20, "say": False, "error": None}}
+        self.sab_warnings: list[dict] = []
+        self.book_import: list[dict] = []  # what Chaptarr finds in a stuck download
         self.warnings: dict[str, list[dict]] = {}  # app -> what it says about itself
         self.arr_indexers: list[dict] = [{"id": 1, "name": "Schatzkarte", "enable": True, "enableInteractiveSearch": True, "implementation": "Newznab",
                                           "fields": [{"name": "baseUrl", "value": "http://ix1"}, {"name": "categories", "value": [2030, 2040, 5030, 5040]}]}]
@@ -563,6 +565,8 @@ class FakeWorld:
         p = path.removeprefix("/api/v1")
         if re.fullmatch(r"/MediaCover/Book/\d+/cover.jpg", p):
             return httpx.Response(200, content=picture(int(p.split("/")[3])), headers={"content-type": "image/png"})
+        if p == "/manualimport":
+            return self.book_import
         if p == "/book/monitor":
             for i in body["bookIds"]:
                 self.books[i]["monitored"] = body["monitored"]
@@ -597,6 +601,8 @@ class FakeWorld:
             self.slots.append({"nzo_id": nzo, "filename": form["nzbname"], "status": "Downloading", "percentage": "0", "mb": "8000",
                                "mbleft": "8000", "timeleft": "0:08:00", "index": len(self.slots)})
             return {"status": True, "nzo_ids": [nzo]}
+        if mode == "warnings":
+            return {"warnings": self.sab_warnings}
         if mode == "history":
             return {"history": {"slots": self.sab_history}}
         if mode in ("pause", "resume"):

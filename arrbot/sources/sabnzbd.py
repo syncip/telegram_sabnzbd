@@ -124,6 +124,11 @@ class SABnzbd:
             raise SabError("SABnzbd hat den Download nicht angenommen")
         return str(ids[0])
 
+    async def warnings(self) -> list[tuple[str, float]]:
+        """What SABnzbd complains about: (text, unix time)."""
+        raw = (await self._api({"mode": "warnings"})).get("warnings") or []
+        return [(" ".join(str(w.get("text") or "").split()), _float(w.get("time"))) for w in raw if isinstance(w, dict)]
+
     # ---- controls of the web page ----
     async def pause(self, on: bool) -> None:
         await self._api({"mode": "pause" if on else "resume"})

@@ -58,6 +58,7 @@ class Item:
     speed: str | None = None
     position: int | None = None
     problems: list[str] = field(default_factory=list)
+    loaded: bool = False  # complete, only the import is missing
     owners: list[int] = field(default_factory=list)
     done: int = 0  # series with several downloads as one entry (combine): episodes ready / wanted
     want: int = 0
@@ -131,7 +132,7 @@ def combine(items: list[Item], job: dict | None = None) -> Item:
         state=state, pct=(100 * done + part) / want if items[0].kind == "series" else part / len(items),
         mb_total=sum(i.mb_total for i in items), mb_left=sum(i.mb_left for i in items),
         eta=last.eta if last else None, speed=next((i.speed for i in items if i.speed), None),
-        position=min(places, default=None), problems=[p for i in items for p in i.problems],
+        position=min(places, default=None), loaded=any(i.loaded for i in items), problems=[p for i in items for p in i.problems],
         owners=items[0].owners, done=done, want=want)
 
 
@@ -202,6 +203,7 @@ async def collect(radarr, sonarr, store: Store, sab_queue: SabQueue | None, sab_
                 mb_total=size / 2**20, mb_left=left / 2**20,
                 owners=list(t.chat_ids) if t else list((book_owners or {}).get(arr_id) or []),
             )
+            it.loaded = (q.get("trackedDownloadState") or "").lower() in ("importpending", "importblocked", "importfailed", "importing")
             it.problems = [m for sm in q.get("statusMessages") or [] for m in sm.get("messages") or []]
             if q.get("errorMessage"):
                 it.problems.insert(0, q["errorMessage"])
@@ -294,6 +296,16 @@ PROBLEM_TEXT = [
     ("episode was not found", "Folge nicht gefunden"),
     ("download client", "Problem mit dem Download-Programm"),
     ("password", "Archiv ist passwortgeschützt"),
+    ("already imported", "Schon einmal übernommen"),
+    ("found archive file", "Archiv ist nicht entpackt"),
+    ("was unexpected considering", "Die Folgen in den Dateinamen passen nicht zum Release"),
+    ("not imported or missing", "Nicht alle Folgen ließen sich zuordnen"),
+    ("does not exist", "Der Ordner ist für das Programm nicht sichtbar"),
+    ("couldn't find similar", "Buch nicht sicher erkannt"),
+    ("match is not close enough", "Buch nicht sicher erkannt"),
+    ("unknown book", "Buch nicht erkannt"),
+    ("unknown author", "Autor nicht erkannt"),
+    ("has unmatched tracks", "Mehrere Dateien, nicht alle erkannt"),
 ]
 
 
@@ -303,6 +315,18 @@ def problem_text(msg: str) -> str:
         if needle in low:
             return text
     return "Problem beim Download"
+
+
+TOOLS = {"movie": "Radarr", "series": "Sonarr", "book": "Chaptarr"}
+
+
+def explain(it: Item) -> tuple[str, str]:
+    """(in German, the words of the program itself if they say more). Loaded is loaded: not "a problem with the download"."""
+    raw = next((p for p in it.problems if problem_text(p) != "Problem beim Download"), it.problems[0] if it.problems else "")
+    text = problem_text(raw)
+    if text == "Problem beim Download" and it.loaded:
+        text = f"Fertig geladen, aber {TOOLS[it.kind]} übernimmt es nicht"
+    return text, raw[:300]
 
 
 def _norm(s: str) -> str:

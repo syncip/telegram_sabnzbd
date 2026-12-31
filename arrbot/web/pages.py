@@ -524,7 +524,7 @@ async def loads_data(c: Ctx) -> dict:
         eta = f"{datetime.now(c.hub.tz) + timedelta(seconds=left / 1024 / queue.speed_kbps):%H:%M}"
     done = [f for f in reversed(c.hub.store.state.finished) if c.admin or c.uid in f["chat_ids"]][:15]
     return {"active": active, "waiting": waiting, "stuck": [i for i in items if i.state == downloads.PROBLEM], "done": done, "queue": queue,
-            "left": left, "eta": eta, "snap": snap, "ago": c.view.ago, "names": lambda o: names(c, o), "problem": downloads.problem_text,
+            "left": left, "eta": eta, "snap": snap, "ago": c.view.ago, "names": lambda o: names(c, o), "problem": downloads.explain, "links": lambda i: links.base(c, i.key.split(":")[0]) if c.admin else "",
             "seen": c.hub.arrival.result, "limit": speed((queue.limit_kbps if queue else 0) / 1024)}
 
 
@@ -569,9 +569,9 @@ async def other_version(nzo: str, c: Ctx = Depends(ctx)) -> Response:
     if not may_touch(c, it.owners):
         raise HTTPException(403, "Das ist nicht dein Titel.")
     app, _, raw = it.key.partition(":")
-    svc = {"radarr": c.hub.radarr, "sonarr": c.hub.sonarr}.get(app)
+    svc = {"radarr": c.hub.radarr, "sonarr": c.hub.sonarr, "chaptarr": c.tools.chaptarr}.get(app)
     if svc is None:
-        raise ArrError("Das geht nur bei Filmen und Serien.")
+        raise ArrError("Das geht hier nicht.")
     recs = [q for q in await svc.queue() if q.get("downloadId") == nzo]
     if not recs:
         raise ArrError("Der Download ist schon weg.")
@@ -579,11 +579,32 @@ async def other_version(nzo: str, c: Ctx = Depends(ctx)) -> Response:
         await autopilot.drop(svc, recs)
         if app == "radarr":
             await svc.search(int(raw))
+        elif app == "chaptarr":
+            await svc.want(int(raw))
         else:
             await svc.search_episodes([q["episodeId"] for q in recs if q.get("episodeId")])
     c.hub.db.event(it.key, "Version verworfen, andere wird gesucht")
     c.view.forget()
     return c.note(f"{it.title}: Diese Version kommt nicht wieder, eine andere wird gesucht.", refresh="neu")
+
+
+@router.post("/downloads/{nzo}/uebernehmen")
+async def take_over(nzo: str, c: Ctx = Depends(ctx)) -> Response:
+    """It is loaded, only the name was not recognised: import it for the title it was loaded for."""
+    snap = await c.view.downloads()
+    known_job(snap, nzo)
+    it = next(i for i in snap.items if i.nzo == nzo)
+    if not may_touch(c, it.owners):
+        raise HTTPException(403, "Das ist nicht dein Titel.")
+    svc = {"radarr": c.hub.radarr, "sonarr": c.hub.sonarr}.get(it.key.split(":")[0], c.tools.chaptarr)
+    recs = [q for q in await svc.queue() if q.get("downloadId") == nzo]
+    if not recs:
+        raise ArrError("Der Download ist schon weg.")
+    if not await autopilot.Autopilot.manual_import(svc, nzo, recs):
+        raise ArrError(f"{svc.kind} findet darin keine Datei, die eindeutig zu diesem Titel gehört. Bitte dort von Hand zuordnen oder eine andere Version laden.")
+    c.hub.db.event(it.key, "Fertigen Download von Hand übernommen")
+    c.view.forget()
+    return c.note(f"{svc.kind} übernimmt „{it.title}“. Steht der Titel in einer Minute noch hier, hilft „Andere Version laden“.", refresh="neu")
 
 
 def need_sab(c: Ctx) -> Any:
